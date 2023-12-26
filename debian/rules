@@ -39,7 +39,7 @@ else
 endif
 
 EGL_PLATFORMS = x11
-GALLIUM_DRIVERS = swrast
+GALLIUM_DRIVERS = swrast pvr
 VULKAN_DRIVERS =
 VULKAN_LAYERS =
 
@@ -171,7 +171,6 @@ confflags += \
 	-Dvulkan-layers="[$(VULKAN_LAYERS_LIST)]" \
 	-Dglvnd=true \
 	-Dshared-glapi=enabled \
-	-Dgallium-xvmc=disabled \
 	-Dgallium-omx=disabled \
 	-Db_ndebug=true \
 	-Dbuild-tests=true \

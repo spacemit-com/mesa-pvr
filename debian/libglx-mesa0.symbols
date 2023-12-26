@@ -322,7 +322,9 @@ libGLX_mesa.so.0 libglx-mesa0
  glFramebufferTexture3D@Base 0
  glFramebufferTexture3DEXT@Base 0
  glFramebufferTexture@Base 0
+ glFramebufferTextureARB@Base 22.2.5-0ubuntu0.1~22.04.1
  glFramebufferTextureLayer@Base 0
+ glFramebufferTextureLayerARB@Base 22.2.5-0ubuntu0.1~22.04.1
  glFramebufferTextureLayerEXT@Base 0
  glFrontFace@Base 0
  glFrustum@Base 0
@@ -420,6 +422,7 @@ libGLX_mesa.so.0 libglx-mesa0
  glGetMinmaxParameteriv@Base 0
  glGetMultisamplefv@Base 0
  glGetObjectLabel@Base 0
+ glGetObjectLabelEXT@Base 22.2.5-0ubuntu0.1~22.04.1
  glGetObjectParameterfvARB@Base 0
  glGetObjectParameterivARB@Base 0
  glGetObjectPtrLabel@Base 0
@@ -572,6 +575,7 @@ libGLX_mesa.so.0 libglx-mesa0
  glIsTextureEXT@Base 0
  glIsTransformFeedback@Base 0
  glIsVertexArray@Base 0
+ glLabelObjectEXT@Base 22.2.5-0ubuntu0.1~22.04.1
  glLightModelf@Base 0
  glLightModelfv@Base 0
  glLightModeli@Base 0
@@ -781,6 +785,7 @@ libGLX_mesa.so.0 libglx-mesa0
  glProgramLocalParameter4fARB@Base 0
  glProgramLocalParameter4fvARB@Base 0
  glProgramParameteri@Base 0
+ glProgramParameteriARB@Base 22.2.5-0ubuntu0.1~22.04.1
  glProgramStringARB@Base 0
  glProgramUniform1f@Base 12.0.1
  glProgramUniform1fv@Base 12.0.1
