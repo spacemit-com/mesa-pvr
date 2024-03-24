@@ -48,6 +48,27 @@
 #include "util/u_thread.h"
 #include "util/detect_os.h"
 
+#define _glapi_Context _pvr_glapi_Context
+#define _glapi_Dispatch _pvr_glapi_Dispatch
+#define _glapi_add_dispatch _pvr_glapi_add_dispatch
+#define _glapi_check_multithread _pvr_glapi_check_multithread
+#define _glapi_destroy_multithread _pvr_glapi_destroy_multithread
+#define _glapi_get_context _pvr_glapi_get_context
+#define _glapi_get_dispatch _pvr_glapi_get_dispatch
+#define _glapi_get_dispatch_table_size _pvr_glapi_get_dispatch_table_size
+#define _glapi_get_proc_address _pvr_glapi_get_proc_address
+#define _glapi_get_proc_name _pvr_glapi_get_proc_name
+#define _glapi_get_proc_offset _pvr_glapi_get_proc_offset
+#define _glapi_new_nop_table _pvr_glapi_new_nop_table
+#define _glapi_noop_enable_warnings _pvr_glapi_noop_enable_warnings
+#define _glapi_set_context _pvr_glapi_set_context
+#define _glapi_set_dispatch _pvr_glapi_set_dispatch
+#define _glapi_set_nop_handler _pvr_glapi_set_nop_handler
+#define _glapi_set_warning_func _pvr_glapi_set_warning_func
+#define _glapi_tls_Context _pvr_glapi_tls_Context
+#define _glapi_tls_Dispatch _pvr_glapi_tls_Dispatch
+#define _glthread_GetID _pvr_glthread_GetID
+
 
 #ifdef __cplusplus
 extern "C" {

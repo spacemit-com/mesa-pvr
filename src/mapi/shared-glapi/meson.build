@@ -44,7 +44,7 @@ if with_platform_windows
 endif
 
 libglapi = shared_library(
-  'glapi',
+  'pvrglapi',
   [files_shared_glapi, shared_glapi_mapi_tmp_h],
   c_args : [
     _glapi_c_args,
