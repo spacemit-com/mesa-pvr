@@ -163,8 +163,8 @@ confflags += \
 	-Dglvnd=true \
 	-Dshared-glapi=enabled \
 	-Dgallium-omx=disabled \
-	-Db_ndebug=false \
-	-Dbuild-tests=false \
+	-Db_ndebug=true \
+	-Dbuild-tests=true \
 	$(confflags_DIRECT_RENDERING) \
 	$(confflags_GBM) \
 	$(confflags_DRI3) \
