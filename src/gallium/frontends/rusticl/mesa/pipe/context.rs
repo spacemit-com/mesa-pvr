@@ -4,7 +4,9 @@ use crate::pipe::resource::*;
 use crate::pipe::screen::*;
 use crate::pipe::transfer::*;
 
+use mesa_rust_gen::pipe_fd_type::*;
 use mesa_rust_gen::*;
+use mesa_rust_util::has_required_feature;
 
 use std::os::raw::*;
 use std::ptr;
@@ -93,7 +95,7 @@ impl PipeContext {
         bx: &pipe_box,
         data: *const c_void,
         stride: u32,
-        layer_stride: u32,
+        layer_stride: usize,
     ) {
         unsafe {
             self.pipe.as_ref().texture_subdata.unwrap()(
@@ -122,9 +124,49 @@ impl PipeContext {
         }
     }
 
+    pub fn clear_image_buffer(
+        &self,
+        res: &PipeResource,
+        pattern: &[u32],
+        origin: &[usize; 3],
+        region: &[usize; 3],
+        strides: (usize, usize),
+        pixel_size: usize,
+    ) {
+        let (row_pitch, slice_pitch) = strides;
+        for z in 0..region[2] {
+            for y in 0..region[1] {
+                let pitch = [pixel_size, row_pitch, slice_pitch];
+                // Convoluted way of doing (origin + [0, y, z]) * pitch
+                let offset = (0..3)
+                    .map(|i| ((origin[i] + [0, y, z][i]) * pitch[i]) as u32)
+                    .sum();
+
+                // SAFETY: clear_buffer arguments are specified
+                // in bytes, so pattern.len() dimension value
+                // should be multiplied by pixel_size
+                unsafe {
+                    self.pipe.as_ref().clear_buffer.unwrap()(
+                        self.pipe.as_ptr(),
+                        res.pipe(),
+                        offset,
+                        (region[0] * pixel_size) as u32,
+                        pattern.as_ptr().cast(),
+                        (pattern.len() * pixel_size) as i32,
+                    )
+                };
+            }
+        }
+    }
+
     pub fn clear_texture(&self, res: &PipeResource, pattern: &[u32], bx: &pipe_box) {
         unsafe {
-            self.pipe.as_ref().clear_texture.unwrap()(
+            let clear_texture = self
+                .pipe
+                .as_ref()
+                .clear_texture
+                .unwrap_or(u_default_clear_texture);
+            clear_texture(
                 self.pipe.as_ptr(),
                 res.pipe(),
                 0,
@@ -207,10 +249,10 @@ impl PipeContext {
         size: i32,
         rw: RWFlags,
         map_type: ResourceMapType,
-    ) -> PipeTransfer {
+    ) -> Option<PipeTransfer> {
         let mut flags: pipe_map_flags = map_type.into();
         flags |= rw.into();
-        self._buffer_map(res, offset, size, flags).unwrap()
+        self._buffer_map(res, offset, size, flags)
     }
 
     pub fn buffer_map_directly(
@@ -244,10 +286,10 @@ impl PipeContext {
         bx: &pipe_box,
         rw: RWFlags,
         map_type: ResourceMapType,
-    ) -> PipeTransfer {
+    ) -> Option<PipeTransfer> {
         let mut flags: pipe_map_flags = map_type.into();
         flags |= rw.into();
-        self._texture_map(res, bx, flags).unwrap()
+        self._texture_map(res, bx, flags)
     }
 
     pub fn texture_map_directly(
@@ -265,18 +307,12 @@ impl PipeContext {
         unsafe { self.pipe.as_ref().texture_unmap.unwrap()(self.pipe.as_ptr(), tx) };
     }
 
-    pub fn create_compute_state(
-        &self,
-        nir: &NirShader,
-        input_mem: u32,
-        local_mem: u32,
-    ) -> *mut c_void {
+    pub fn create_compute_state(&self, nir: &NirShader, static_local_mem: u32) -> *mut c_void {
         let state = pipe_compute_state {
             ir_type: pipe_shader_ir::PIPE_SHADER_IR_NIR,
             prog: nir.dup_for_driver().cast(),
-            req_input_mem: input_mem,
-            req_local_mem: local_mem,
-            req_private_mem: 0,
+            req_input_mem: 0,
+            static_shared_mem: static_local_mem,
         };
         unsafe { self.pipe.as_ref().create_compute_state.unwrap()(self.pipe.as_ptr(), &state) }
     }
@@ -287,6 +323,28 @@ impl PipeContext {
 
     pub fn delete_compute_state(&self, state: *mut c_void) {
         unsafe { self.pipe.as_ref().delete_compute_state.unwrap()(self.pipe.as_ptr(), state) }
+    }
+
+    pub fn compute_state_info(&self, state: *mut c_void) -> pipe_compute_state_object_info {
+        let mut info = pipe_compute_state_object_info::default();
+        unsafe {
+            self.pipe.as_ref().get_compute_state_info.unwrap()(self.pipe.as_ptr(), state, &mut info)
+        }
+        info
+    }
+
+    pub fn compute_state_subgroup_size(&self, state: *mut c_void, block: &[u32; 3]) -> u32 {
+        unsafe {
+            if let Some(cb) = self.pipe.as_ref().get_compute_state_subgroup_size {
+                cb(self.pipe.as_ptr(), state, block)
+            } else {
+                0
+            }
+        }
+    }
+
+    pub fn is_create_fence_fd_supported(&self) -> bool {
+        unsafe { self.pipe.as_ref().create_fence_fd.is_some() }
     }
 
     pub fn create_sampler_state(&self, state: &pipe_sampler_state) -> *mut c_void {
@@ -307,13 +365,14 @@ impl PipeContext {
     }
 
     pub fn clear_sampler_states(&self, count: u32) {
+        let mut samplers = vec![ptr::null_mut(); count as usize];
         unsafe {
             self.pipe.as_ref().bind_sampler_states.unwrap()(
                 self.pipe.as_ptr(),
                 pipe_shader_type::PIPE_SHADER_COMPUTE,
                 0,
                 count,
-                ptr::null_mut(),
+                samplers.as_mut_ptr(),
             )
         }
     }
@@ -322,10 +381,53 @@ impl PipeContext {
         unsafe { self.pipe.as_ref().delete_sampler_state.unwrap()(self.pipe.as_ptr(), ptr) }
     }
 
-    pub fn launch_grid(&self, work_dim: u32, block: [u32; 3], grid: [u32; 3], input: &[u8]) {
+    pub fn bind_constant_buffer(&self, idx: u32, res: &PipeResource) {
+        let cb = pipe_constant_buffer {
+            buffer: res.pipe(),
+            buffer_offset: 0,
+            buffer_size: res.width(),
+            user_buffer: ptr::null(),
+        };
+        unsafe {
+            self.pipe.as_ref().set_constant_buffer.unwrap()(
+                self.pipe.as_ptr(),
+                pipe_shader_type::PIPE_SHADER_COMPUTE,
+                idx,
+                false,
+                &cb,
+            )
+        }
+    }
+
+    pub fn set_constant_buffer(&self, idx: u32, data: &[u8]) {
+        let cb = pipe_constant_buffer {
+            buffer: ptr::null_mut(),
+            buffer_offset: 0,
+            buffer_size: data.len() as u32,
+            user_buffer: data.as_ptr().cast(),
+        };
+        unsafe {
+            self.pipe.as_ref().set_constant_buffer.unwrap()(
+                self.pipe.as_ptr(),
+                pipe_shader_type::PIPE_SHADER_COMPUTE,
+                idx,
+                false,
+                if data.is_empty() { ptr::null() } else { &cb },
+            )
+        }
+    }
+
+    pub fn launch_grid(
+        &self,
+        work_dim: u32,
+        block: [u32; 3],
+        grid: [u32; 3],
+        variable_local_mem: u32,
+    ) {
         let info = pipe_grid_info {
             pc: 0,
-            input: input.as_ptr().cast(),
+            input: ptr::null(),
+            variable_shared_mem: variable_local_mem,
             work_dim: work_dim,
             block: block,
             last_block: [0; 3],
@@ -333,15 +435,16 @@ impl PipeContext {
             grid_base: [0; 3],
             indirect: ptr::null_mut(),
             indirect_offset: 0,
+            indirect_stride: 0,
+            draw_count: 0,
+            indirect_draw_count_offset: 0,
+            indirect_draw_count: ptr::null_mut(),
         };
         unsafe { self.pipe.as_ref().launch_grid.unwrap()(self.pipe.as_ptr(), &info) }
     }
 
-    pub fn set_global_binding(&self, res: &[Option<Arc<PipeResource>>], out: &mut [*mut u32]) {
-        let mut res: Vec<_> = res
-            .iter()
-            .map(|o| o.as_ref().map_or(ptr::null_mut(), |r| r.pipe()))
-            .collect();
+    pub fn set_global_binding(&self, res: &[&Arc<PipeResource>], out: &mut [*mut u32]) {
+        let mut res: Vec<_> = res.iter().map(|r| r.pipe()).collect();
         unsafe {
             self.pipe.as_ref().set_global_binding.unwrap()(
                 self.pipe.as_ptr(),
@@ -357,14 +460,18 @@ impl PipeContext {
         &self,
         res: &PipeResource,
         format: pipe_format,
+        app_img_info: Option<&AppImgInfo>,
     ) -> *mut pipe_sampler_view {
-        let template = res.pipe_sampler_view_template(format);
+        let template = res.pipe_sampler_view_template(format, app_img_info);
+
         unsafe {
-            self.pipe.as_ref().create_sampler_view.unwrap()(
+            let s_view = self.pipe.as_ref().create_sampler_view.unwrap()(
                 self.pipe.as_ptr(),
                 res.pipe(),
                 &template,
-            )
+            );
+
+            s_view
         }
     }
 
@@ -395,6 +502,7 @@ impl PipeContext {
     }
 
     pub fn clear_sampler_views(&self, count: u32) {
+        let mut samplers = vec![ptr::null_mut(); count as usize];
         unsafe {
             self.pipe.as_ref().set_sampler_views.unwrap()(
                 self.pipe.as_ptr(),
@@ -403,7 +511,7 @@ impl PipeContext {
                 count,
                 0,
                 false,
-                ptr::null_mut(),
+                samplers.as_mut_ptr(),
             )
         }
     }
@@ -438,6 +546,36 @@ impl PipeContext {
         }
     }
 
+    pub(crate) fn create_query(&self, query_type: c_uint, index: c_uint) -> *mut pipe_query {
+        unsafe { self.pipe.as_ref().create_query.unwrap()(self.pipe.as_ptr(), query_type, index) }
+    }
+
+    /// # Safety
+    ///
+    /// usual rules on raw mut pointers apply, specifically no concurrent access
+    pub(crate) unsafe fn end_query(&self, pq: *mut pipe_query) -> bool {
+        unsafe { self.pipe.as_ref().end_query.unwrap()(self.pipe.as_ptr(), pq) }
+    }
+
+    /// # Safety
+    ///
+    /// usual rules on raw mut pointers apply, specifically no concurrent access
+    pub(crate) unsafe fn get_query_result(
+        &self,
+        pq: *mut pipe_query,
+        wait: bool,
+        pqr: *mut pipe_query_result,
+    ) -> bool {
+        unsafe { self.pipe.as_ref().get_query_result.unwrap()(self.pipe.as_ptr(), pq, wait, pqr) }
+    }
+
+    /// # Safety
+    ///
+    /// usual rules on raw mut pointers apply, specifically no concurrent access
+    pub(crate) unsafe fn destroy_query(&self, pq: *mut pipe_query) {
+        unsafe { self.pipe.as_ref().destroy_query.unwrap()(self.pipe.as_ptr(), pq) }
+    }
+
     pub fn memory_barrier(&self, barriers: u32) {
         unsafe { self.pipe.as_ref().memory_barrier.unwrap()(self.pipe.as_ptr(), barriers) }
     }
@@ -447,6 +585,41 @@ impl PipeContext {
             let mut fence = ptr::null_mut();
             self.pipe.as_ref().flush.unwrap()(self.pipe.as_ptr(), &mut fence, 0);
             PipeFence::new(fence, &self.screen)
+        }
+    }
+
+    pub fn import_fence(&self, fence_fd: &FenceFd) -> PipeFence {
+        unsafe {
+            let mut fence = ptr::null_mut();
+            self.pipe.as_ref().create_fence_fd.unwrap()(
+                self.pipe.as_ptr(),
+                &mut fence,
+                fence_fd.fd,
+                PIPE_FD_TYPE_NATIVE_SYNC,
+            );
+            PipeFence::new(fence, &self.screen)
+        }
+    }
+
+    pub fn svm_migrate(
+        &self,
+        ptrs: &[*const c_void],
+        sizes: &[usize],
+        to_device: bool,
+        content_undefined: bool,
+    ) {
+        assert_eq!(ptrs.len(), sizes.len());
+        unsafe {
+            if let Some(cb) = self.pipe.as_ref().svm_migrate {
+                cb(
+                    self.pipe.as_ptr(),
+                    ptrs.len() as u32,
+                    ptrs.as_ptr(),
+                    sizes.as_ptr(),
+                    to_device,
+                    content_undefined,
+                );
+            }
         }
     }
 }
@@ -459,27 +632,33 @@ impl Drop for PipeContext {
     }
 }
 
-fn has_required_cbs(c: &pipe_context) -> bool {
-    c.destroy.is_some()
-        && c.bind_compute_state.is_some()
-        && c.bind_sampler_states.is_some()
-        && c.buffer_map.is_some()
-        && c.buffer_subdata.is_some()
-        && c.buffer_unmap.is_some()
-        && c.clear_buffer.is_some()
-        && c.clear_texture.is_some()
-        && c.create_compute_state.is_some()
-        && c.delete_compute_state.is_some()
-        && c.delete_sampler_state.is_some()
-        && c.flush.is_some()
-        && c.launch_grid.is_some()
-        && c.memory_barrier.is_some()
-        && c.resource_copy_region.is_some()
-        && c.sampler_view_destroy.is_some()
-        && c.set_global_binding.is_some()
-        && c.set_sampler_views.is_some()
-        && c.set_shader_images.is_some()
-        && c.texture_map.is_some()
-        && c.texture_subdata.is_some()
-        && c.texture_unmap.is_some()
+fn has_required_cbs(context: &pipe_context) -> bool {
+    // Use '&' to evaluate all features and to not stop
+    // on first missing one to list all missing features.
+    has_required_feature!(context, destroy)
+        & has_required_feature!(context, bind_compute_state)
+        & has_required_feature!(context, bind_sampler_states)
+        & has_required_feature!(context, buffer_map)
+        & has_required_feature!(context, buffer_subdata)
+        & has_required_feature!(context, buffer_unmap)
+        & has_required_feature!(context, clear_buffer)
+        & has_required_feature!(context, create_compute_state)
+        & has_required_feature!(context, create_query)
+        & has_required_feature!(context, delete_compute_state)
+        & has_required_feature!(context, delete_sampler_state)
+        & has_required_feature!(context, destroy_query)
+        & has_required_feature!(context, end_query)
+        & has_required_feature!(context, flush)
+        & has_required_feature!(context, get_compute_state_info)
+        & has_required_feature!(context, launch_grid)
+        & has_required_feature!(context, memory_barrier)
+        & has_required_feature!(context, resource_copy_region)
+        & has_required_feature!(context, sampler_view_destroy)
+        & has_required_feature!(context, set_constant_buffer)
+        & has_required_feature!(context, set_global_binding)
+        & has_required_feature!(context, set_sampler_views)
+        & has_required_feature!(context, set_shader_images)
+        & has_required_feature!(context, texture_map)
+        & has_required_feature!(context, texture_subdata)
+        & has_required_feature!(context, texture_unmap)
 }

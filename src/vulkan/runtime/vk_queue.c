@@ -23,6 +23,7 @@
 
 #include "vk_queue.h"
 
+#include "util/perf/cpu_trace.h"
 #include "util/u_debug.h"
 #include <inttypes.h>
 
@@ -695,6 +696,16 @@ vk_queue_submit(struct vk_queue *queue,
       assert(info->command_buffers[i].deviceMask == 0 ||
              info->command_buffers[i].deviceMask == 1);
       assert(cmd_buffer->pool->queue_family_index == queue->queue_family_index);
+
+      /* Some drivers don't call vk_command_buffer_begin/end() yet and, for
+       * those, we'll see initial layout.  However, this is enough to catch
+       * command buffers which get submitted without calling EndCommandBuffer.
+       */
+      assert(cmd_buffer->state == MESA_VK_COMMAND_BUFFER_STATE_INITIAL ||
+             cmd_buffer->state == MESA_VK_COMMAND_BUFFER_STATE_EXECUTABLE ||
+             cmd_buffer->state == MESA_VK_COMMAND_BUFFER_STATE_PENDING);
+      cmd_buffer->state = MESA_VK_COMMAND_BUFFER_STATE_PENDING;
+
       submit->command_buffers[i] = cmd_buffer;
    }
 
@@ -1113,6 +1124,14 @@ vk_queue_finish(struct vk_queue *queue)
       vk_queue_submit_destroy(queue, submit);
    }
 
+#ifdef ANDROID
+   if (queue->anb_semaphore != VK_NULL_HANDLE) {
+      struct vk_device *device = queue->base.device;
+      device->dispatch_table.DestroySemaphore(vk_device_to_handle(device),
+                                              queue->anb_semaphore, NULL);
+   }
+#endif
+
    cnd_destroy(&queue->submit.pop);
    cnd_destroy(&queue->submit.push);
    mtx_destroy(&queue->submit.mutex);
@@ -1123,7 +1142,7 @@ vk_queue_finish(struct vk_queue *queue)
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL
-vk_common_QueueSubmit2KHR(VkQueue _queue,
+vk_common_QueueSubmit2(VkQueue _queue,
                           uint32_t submitCount,
                           const VkSubmitInfo2 *pSubmits,
                           VkFence _fence)
@@ -1283,6 +1302,8 @@ get_cpu_wait_type(struct vk_physical_device *pdevice)
 VKAPI_ATTR VkResult VKAPI_CALL
 vk_common_QueueWaitIdle(VkQueue _queue)
 {
+   MESA_TRACE_FUNC();
+
    VK_FROM_HANDLE(vk_queue, queue, _queue);
    VkResult result;
 

@@ -1046,7 +1046,8 @@ swap_idle_get_target_frame(struct dri2_egl_surface *dri2_surf,
     * current vblank by the number of intervals set at the time swapBuffer
     * is called. For intervals of 1 or 0, we don't need a target frame.
     */
-   err = display_get_vblank_sequence(dri2_dpy->fd_dpy, current_vblank_out);
+   err = display_get_vblank_sequence(dri2_dpy->fd_display_gpu,
+                                     current_vblank_out);
    if (err)
       return err;
 
@@ -1096,7 +1097,7 @@ swap_vblank_state_transition(struct dri2_egl_surface *dri2_surf,
    uint32_t flags = DRM_VBLANK_ABSOLUTE | DRM_VBLANK_EVENT;
    int err;
 
-   err = display_request_vblank(dri2_dpy->fd_dpy, target_frame,
+   err = display_request_vblank(dri2_dpy->fd_display_gpu, target_frame,
                                 flags, dri2_surf);
    if (err) {
       dri2_surf->swap_state = SWAP_ERROR;
@@ -1122,7 +1123,7 @@ swap_flip_state_transition(struct dri2_egl_surface *dri2_surf)
       flags |= DRM_MODE_PAGE_FLIP_ASYNC;
    }
 
-   err = display_output_flip(dri2_dpy->fd_dpy, &dri2_dpy->output,
+   err = display_output_flip(dri2_dpy->fd_display_gpu, &dri2_dpy->output,
                              dri2_surf->swap_data->fb_id, flags, dri2_surf);
    if (err) {
       dri2_surf->swap_state = SWAP_ERROR;
@@ -1142,7 +1143,7 @@ swap_poll_state_transition(struct dri2_egl_surface *dri2_surf)
    int err;
 
    /* dri2_surf->swap_state is being set inside the handler */
-   err = drm_event_process(dri2_dpy->fd_dpy);
+   err = drm_event_process(dri2_dpy->fd_display_gpu);
    if (err) {
       dri2_surf->swap_state = SWAP_ERROR;
       return err;
@@ -1297,7 +1298,7 @@ add_fb_for_dri_image(struct dri2_egl_display *dri2_dpy, __DRIimage *image,
       handles[i] = (uint32_t) handle;
    }
 
-   return !drmModeAddFB2WithModifiers(dri2_dpy->fd_dpy, width, height,
+   return !drmModeAddFB2WithModifiers(dri2_dpy->fd_display_gpu, width, height,
                                       dri2_null_formats[format_idx].drm_format,
                                       handles, pitches, offsets, modifiers,
                                       fb_id_out, flags);
@@ -1315,7 +1316,7 @@ create_image(struct dri2_egl_surface *dri2_surf, uint32_t flags)
       count_modifiers = u_vector_length(&dri2_dpy->output.modifiers);
       modifiers = u_vector_tail(&dri2_dpy->output.modifiers);
 
-      return dri2_dpy->image->createImageWithModifiers(dri2_dpy->dri_screen,
+      return dri2_dpy->image->createImageWithModifiers(dri2_dpy->dri_screen_render_gpu,
                                                        dri2_surf->base.Width,
                                                        dri2_surf->base.Height,
                                                        dri2_surf->format,
@@ -1324,7 +1325,7 @@ create_image(struct dri2_egl_surface *dri2_surf, uint32_t flags)
                                                        NULL);
    }
 
-   return dri2_dpy->image->createImage(dri2_dpy->dri_screen,
+   return dri2_dpy->image->createImage(dri2_dpy->dri_screen_render_gpu,
                                        dri2_surf->base.Width,
                                        dri2_surf->base.Height,
                                        dri2_surf->format,
@@ -1467,7 +1468,7 @@ create_surface(_EGLDisplay *disp, _EGLConfig *config, EGLint type,
    }
 
    dri2_surf->dri_drawable =
-      dri2_dpy->image_driver->createNewDrawable(dri2_dpy->dri_screen,
+      dri2_dpy->image_driver->createNewDrawable(dri2_dpy->dri_screen_render_gpu,
                                                 dri_config, dri2_surf);
    if (!dri2_surf->dri_drawable) {
       _eglError(EGL_BAD_ALLOC, "failed to create drawable");
@@ -1487,7 +1488,7 @@ create_surface(_EGLDisplay *disp, _EGLConfig *config, EGLint type,
    dri2_surf->format = dri2_null_formats[format_idx].dri_image_format;
 
    if (dri2_dpy->in_formats_enabled) {
-      ret = in_formats_get_modifiers(dri2_dpy->fd_dpy,
+      ret = in_formats_get_modifiers(dri2_dpy->fd_display_gpu,
                                      dri2_dpy->output.in_formats_id,
                                      dri2_null_formats[format_idx].drm_format,
                                      &dri2_dpy->output.modifiers);
@@ -1565,7 +1566,7 @@ dri2_null_create_window_surface(_EGLDisplay *disp, _EGLConfig *config,
       goto err_destroy_surface;
    }
 
-   err = display_output_modeset(dri2_dpy->fd_dpy, &dri2_dpy->output,
+   err = display_output_modeset(dri2_dpy->fd_display_gpu, &dri2_dpy->output,
                                 dri2_surf->front_buffer.fb_id);
    if (err) {
       _eglError(EGL_BAD_NATIVE_WINDOW, "window set mode");
@@ -1679,11 +1680,12 @@ dri2_null_destroy_surface(_EGLDisplay *disp, _EGLSurface *surf)
       dri2_dpy->image->destroyImage(dri2_surf->front_buffer.dri_image);
 
    if (dri2_surf->front_buffer.fb_id)
-         drmModeRmFB(dri2_dpy->fd_dpy, dri2_surf->front_buffer.fb_id);
+         drmModeRmFB(dri2_dpy->fd_display_gpu, dri2_surf->front_buffer.fb_id);
 
    for (unsigned i = 0; i < ARRAY_SIZE(dri2_surf->color_buffers); i++) {
       if (dri2_surf->color_buffers[i].fb_id)
-         drmModeRmFB(dri2_dpy->fd_dpy, dri2_surf->color_buffers[i].fb_id);
+         drmModeRmFB(dri2_dpy->fd_display_gpu,
+                     dri2_surf->color_buffers[i].fb_id);
       if (dri2_surf->color_buffers[i].dri_image)
          dri2_dpy->image->destroyImage(dri2_surf->color_buffers[i].dri_image);
    }
@@ -1846,7 +1848,7 @@ dri2_null_get_display_fd(void *loaderPrivate)
    _EGLDisplay *disp = loaderPrivate;
    struct dri2_egl_display *dri2_dpy = dri2_egl_display(disp);
 
-   return dri2_dpy->fd_dpy;
+   return dri2_dpy->fd_display_gpu;
 }
 
 static const __DRIimageLoaderExtension image_loader_extension = {
@@ -1889,15 +1891,13 @@ dri2_null_try_device(_EGLDisplay *disp)
 {
    struct dri2_egl_display *dri2_dpy = dri2_egl_display(disp);
 
-   dri2_dpy->fd = -1;
-
-   if (!dri2_null_device_is_kms(dri2_dpy->fd_dpy))
+   if (!dri2_null_device_is_kms(dri2_dpy->fd_display_gpu))
       return false;
 
 #if defined(NULL_DRI_DRIVER_NAME)
    /* Skip devices not handled by NULL_DRI_DRIVER_NAME */
    {
-      char *driver_name = loader_get_driver_for_fd(dri2_dpy->fd_dpy);
+      char *driver_name = loader_get_driver_for_fd(dri2_dpy->fd_display_gpu);
       bool skip = !driver_name || !!strcmp(driver_name, NULL_DRI_DRIVER_NAME);
 
       free(driver_name);
@@ -1907,38 +1907,14 @@ dri2_null_try_device(_EGLDisplay *disp)
    }
 #endif
 
-   dri2_dpy->fd = os_dupfd_cloexec(dri2_dpy->fd_dpy);
-   if (dri2_dpy->fd < 0) {
-      _eglLog(_EGL_WARNING, "DRI2: failed to dup display FD");
-      dri2_dpy->fd = dri2_dpy->fd_dpy;
-   } else {
-      int fd_old;
-      bool is_different_gpu;
-
-      fd_old = dri2_dpy->fd;
-      dri2_dpy->fd = loader_get_user_preferred_fd(dri2_dpy->fd,
-                                                  &is_different_gpu);
-      if (dri2_dpy->fd == fd_old) {
-         close (dri2_dpy->fd);
-         dri2_dpy->fd = dri2_dpy->fd_dpy;
-      }
-   }
-
-   dri2_dpy->driver_name = loader_get_driver_for_fd(dri2_dpy->fd);
+   dri2_dpy->driver_name = loader_get_driver_for_fd(dri2_dpy->fd_render_gpu);
    if (!dri2_dpy->driver_name)
       return false;
 
    if (dri2_load_driver_dri3(disp)) {
-      _EGLDevice *dev = _eglAddDevice(dri2_dpy->fd, false);
-      if (!dev) {
-         dlclose(dri2_dpy->driver);
-         _eglLog(_EGL_WARNING, "DRI2: failed to find EGLDevice");
-      } else {
          dri2_dpy->loader_extensions = image_loader_extensions;
-         dri2_dpy->own_device = 1;
-         disp->Device = dev;
+         dri2_dpy->own_device = true;
          return true;
-      }
    }
 
    free(dri2_dpy->driver_name);
@@ -1953,25 +1929,30 @@ dri2_null_probe_device(_EGLDisplay *disp, unsigned minor)
    struct dri2_egl_display *dri2_dpy = dri2_egl_display(disp);
    char *card_path;
 
+   dri2_dpy->fd_render_gpu = -1;
+   dri2_dpy->fd_display_gpu = -1;
+
    if (asprintf(&card_path, DRM_DEV_NAME, DRM_DIR_NAME, minor) < 0)
       goto cleanup;
 
-   dri2_dpy->fd_dpy = loader_open_device(card_path);
+   dri2_dpy->fd_render_gpu = loader_open_device(card_path);
    free(card_path);
-   if (dri2_dpy->fd_dpy < 0)
+   if (dri2_dpy->fd_render_gpu < 0)
       goto cleanup;
+
+   loader_get_user_preferred_fd(&dri2_dpy->fd_render_gpu,
+                                &dri2_dpy->fd_display_gpu);
 
    if (dri2_null_try_device(disp))
       return true;
 
-   close(dri2_dpy->fd_dpy);
-
-   if (dri2_dpy->fd >= 0 && dri2_dpy->fd != dri2_dpy->fd_dpy)
-      close(dri2_dpy->fd);
+   close(dri2_dpy->fd_render_gpu);
+   if (dri2_dpy->fd_display_gpu != dri2_dpy->fd_render_gpu)
+      close(dri2_dpy->fd_display_gpu);
 
 cleanup:
-   dri2_dpy->fd_dpy = -1;
-   dri2_dpy->fd = -1;
+   dri2_dpy->fd_render_gpu = -1;
+   dri2_dpy->fd_display_gpu = -1;
 
    return false;
 }
@@ -2057,9 +2038,8 @@ dri2_null_setup_swap_interval(_EGLDisplay *disp)
 
    dri2_setup_swap_interval(disp, swap_max_interval);
 
-   err = drmGetCap(dri2_dpy->fd_dpy, DRM_CAP_ASYNC_PAGE_FLIP, &value);
+   err = drmGetCap(dri2_dpy->fd_display_gpu, DRM_CAP_ASYNC_PAGE_FLIP, &value);
    if (err || value == 0) {
-
       /* DRM/KMS does not support async page flip. In order to support
        * swap interval 0, use front buffer rendering.
        */
@@ -2089,14 +2069,9 @@ dri2_initialize_null(_EGLDisplay *disp)
    uint64_t value;
    int err;
 
-   dri2_dpy = calloc(1, sizeof(*dri2_dpy));
-   if (!dri2_dpy)
-      return _eglError(EGL_BAD_ALLOC, "eglInitialize");
+   dri2_dpy = dri2_display_create();
 
    disp->DriverData = (void *) dri2_dpy;
-
-   dri2_dpy->fd_dpy = -1;
-   dri2_dpy->fd = -1;
 
    if (!dri2_null_probe_devices(disp)) {
       _eglError(EGL_NOT_INITIALIZED, "failed to load driver");
@@ -2108,7 +2083,7 @@ dri2_initialize_null(_EGLDisplay *disp)
     * modesetting if not. If this succeeds then universal planes will also have
     * been enabled.
     */
-   err = drmSetClientCap(dri2_dpy->fd_dpy, DRM_CLIENT_CAP_ATOMIC, 1);
+   err = drmSetClientCap(dri2_dpy->fd_display_gpu, DRM_CLIENT_CAP_ATOMIC, 1);
    dri2_dpy->atomic_enabled = !err;
 
    if (!dri2_dpy->atomic_enabled) {
@@ -2116,7 +2091,8 @@ dri2_initialize_null(_EGLDisplay *disp)
        * Enable universal planes so that we can get the pixel formats for the
        * primary plane
        */
-      err = drmSetClientCap(dri2_dpy->fd_dpy, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1);
+      err = drmSetClientCap(dri2_dpy->fd_display_gpu,
+                            DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1);
       if (err) {
          _eglError(EGL_NOT_INITIALIZED, "failed to enable universal planes");
          goto cleanup;
@@ -2135,6 +2111,11 @@ dri2_initialize_null(_EGLDisplay *disp)
       goto cleanup;
    }
 
+   if (!dri2_setup_device(disp, false)) {
+      _eglError(EGL_NOT_INITIALIZED, "failed to setup device");
+      goto cleanup;
+   }
+
    dri2_setup_screen(disp);
    dri2_null_setup_swap_interval(disp);
 
@@ -2143,7 +2124,7 @@ dri2_initialize_null(_EGLDisplay *disp)
       goto cleanup;
    }
 
-   err = drmGetCap(dri2_dpy->fd_dpy, DRM_CAP_ADDFB2_MODIFIERS, &value);
+   err = drmGetCap(dri2_dpy->fd_display_gpu, DRM_CAP_ADDFB2_MODIFIERS, &value);
    if (!err && value) {
       /* in_formats could be supported by the platform, however not being
        * actually enabled, i.e. in_formats init can still fail.
@@ -2152,7 +2133,7 @@ dri2_initialize_null(_EGLDisplay *disp)
          dri2_dpy->image->createImageWithModifiers;
    }
 
-   if (!display_output_init(dri2_dpy->fd_dpy, &dri2_dpy->output,
+   if (!display_output_init(dri2_dpy->fd_display_gpu, &dri2_dpy->output,
                             dri2_dpy->atomic_enabled,
                             prefer_in_formats,
                             &dri2_dpy->in_formats_enabled)) {
@@ -2186,7 +2167,8 @@ dri2_teardown_null(struct dri2_egl_display *dri2_dpy)
    drmModeAtomicFree(dri2_dpy->output.atomic_state);
 
    if (dri2_dpy->output.mode_blob_id)
-      drmModeDestroyPropertyBlob(dri2_dpy->fd_dpy, dri2_dpy->output.mode_blob_id);
+      drmModeDestroyPropertyBlob(dri2_dpy->fd_display_gpu,
+                                 dri2_dpy->output.mode_blob_id);
 
    if (dri2_dpy->output.plane_prop_res) {
       for (unsigned i = 0; dri2_dpy->output.plane_prop_res[i]; i++)

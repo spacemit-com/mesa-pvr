@@ -63,6 +63,8 @@ struct zink_gs_key {
    bool lower_line_stipple : 1;
    bool lower_line_smooth : 1;
    bool lower_gl_point : 1;
+   bool line_rectangular : 1;
+   unsigned lower_pv_mode : 2;
    // not hashed
    unsigned size;
 };
@@ -72,6 +74,7 @@ struct zink_zs_swizzle {
 };
 
 struct zink_zs_swizzle_key {
+   /* Mask of sampler views with zs_view, i.e. have swizzles other than GL_RED for depth */
    uint32_t mask;
    struct zink_zs_swizzle swizzle[32];
 };
@@ -92,8 +95,9 @@ struct zink_fs_key {
    /* non-optimal bits after this point */
    bool lower_line_stipple : 1;
    bool lower_line_smooth : 1;
+   bool lower_point_smooth : 1;
    bool robust_access : 1;
-   uint16_t pad2 : 13;
+   uint16_t pad2 : 12;
 };
 
 struct zink_tcs_key {

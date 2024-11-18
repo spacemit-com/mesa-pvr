@@ -32,7 +32,9 @@ pvr_mesa_wsi_get_physical_device_wayland_presentation_support(struct pvr_mesa_ws
                                                               uint32_t queueFamilyIndex,
                                                               void *display)
 {
-   return wsi_wl_get_presentation_support(&mwsi->wsi, display);
+   return wsi_wl_get_presentation_support(&mwsi->wsi,
+                                          queueFamilyIndex,
+                                          display);
 }
 
 VkResult

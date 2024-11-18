@@ -30,6 +30,9 @@ files_libpvr = files(
 )
 
 libpvr_c_args = ['-DGALLIUM_PVR']
+if with_gallium_pvr_alias
+  libpvr_c_args += '-DPVR_DRIVER_ALIAS=@0@'.format(gallium_pvr_alias)
+endif
 
 libpvr_dep = [dep_libdrm]
 

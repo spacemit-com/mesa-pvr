@@ -25,16 +25,24 @@
 #include <string.h>
 #include <assert.h>
 
+#include "git_sha1.h"
 #include "util/u_atomic.h"
 #include <util/xmlconfig.h>
 #include <util/driconf.h>
 
 #include "dri_screen.h"
+#include "dri_context.h"
+#include "dri_drawable.h"
+#include "GL/internal/mesa_interface.h"
 
 #include "pvrdri.h"
 #include "pvrmesa.h"
 
 #define PVR_IMAGE_LOADER_VER_MIN 1
+
+#if defined(PVR_DRIVER_ALIAS)
+#define PVR_DRIVER_ALIAS_STRING PVRDRI_STRINGIFY(PVR_DRIVER_ALIAS)
+#endif
 
 struct PVRBuffer {
    __DRIbuffer sDRIBuffer;
@@ -46,7 +54,7 @@ struct PVRBuffer {
  *//**************************************************************************/
 
 static bool
-PVRLoaderIsSupported(__DRIscreen *psDRIScreen)
+PVRLoaderIsSupported(struct dri_screen *psDRIScreen)
 {
    if (psDRIScreen->image.loader) {
       if (psDRIScreen->image.loader->base.version < PVR_IMAGE_LOADER_VER_MIN) {
@@ -68,12 +76,15 @@ PVRLoaderIsSupported(__DRIscreen *psDRIScreen)
 }
 
 static inline struct DRISUPContext *
-getSharedContextImpl(void *pvSharedContextPrivate)
+getSharedContextImpl(struct dri_context *psSharedContext)
 {
-   if (pvSharedContextPrivate == NULL)
+   if (psSharedContext == NULL) {
       return NULL;
+   } else {
+      PVRDRIContext *psPVRContext = psSharedContext->driverPrivate;
 
-   return ((PVRDRIContext *) pvSharedContextPrivate)->psDRISUPContext;
+      return psPVRContext->psDRISUPContext;
+   }
 }
 
 static void
@@ -131,7 +142,7 @@ PVRDRIDrawableRemoveReference(PVRDRIDrawable *psPVRDrawable)
 }
 
 static void
-PVRScreenPrintExtensions(__DRIscreen *psDRIScreen)
+PVRScreenPrintExtensions(struct dri_screen *psDRIScreen)
 {
    /* Don't attempt to print anything if LIBGL_DEBUG isn't in the environment */
    if (getenv("LIBGL_DEBUG") == NULL)
@@ -173,7 +184,7 @@ PVRScreenPrintExtensions(__DRIscreen *psDRIScreen)
  *//**************************************************************************/
 
 static const __DRIconfig **
-PVRDRIInitScreen(__DRIscreen *psDRIScreen)
+PVRDRIInitScreen(struct dri_screen *psDRIScreen)
 {
    PVRDRIScreen *psPVRScreen;
    const __DRIconfig **ppsConfigs;
@@ -197,12 +208,13 @@ PVRDRIInitScreen(__DRIscreen *psDRIScreen)
       .v3.DrawableRemoveReference = MODSUPDrawableRemoveReference,
       /* Version 4 callbacks */
       .v4.DestroyLoaderImageState = MODSUPDestroyLoaderImageState,
+      /* Version 5 has no callbacks */
    };
 
    if (!PVRLoaderIsSupported(psDRIScreen))
       return NULL;
 
-   if (!PVRDRICompatInit(&sDRICallbacksV2, 4, 0))
+   if (!PVRDRICompatInit(&sDRICallbacksV2, 5, 0))
       return NULL;
 
    psPVRScreen = calloc(1, sizeof(*psPVRScreen));
@@ -212,11 +224,11 @@ PVRDRIInitScreen(__DRIscreen *psDRIScreen)
    }
 
    psDRIScreen->driverPrivate = psPVRScreen;
-   psPVRScreen->psDRIScreen = psDRIScreen;
+   psPVRScreen->psDRIScreen = opaque_dri_screen(psDRIScreen);
    psPVRScreen->iRefCount = 1;
 
    psPVRScreen->psDRISUPScreen =
-      DRISUPCreateScreen(psDRIScreen, psDRIScreen->fd,
+      DRISUPCreateScreen(opaque_dri_screen(psDRIScreen), psDRIScreen->fd,
                          psDRIScreen->dri2.useInvalidate != NULL,
                          psDRIScreen->loaderPrivate,
                          &ppsConfigs, &iMaxGLES1Version, &iMaxGLES2Version);
@@ -248,7 +260,7 @@ ErrorCompatDeinit:
 }
 
 static void
-PVRDRIDestroyScreen(__DRIscreen *psDRIScreen)
+PVRDRIDestroyScreen(struct dri_screen *psDRIScreen)
 {
    PVRDRIScreen *psPVRScreen = psDRIScreen->driverPrivate;
 
@@ -273,7 +285,7 @@ PVRDRIDestroyScreen(__DRIscreen *psDRIScreen)
 static int
 PVRDRIScreenSupportedAPIs(PVRDRIScreen *psPVRScreen)
 {
-   unsigned int api_mask = psPVRScreen->psDRIScreen->api_mask;
+   unsigned int api_mask = dri_screen(psPVRScreen->psDRIScreen)->api_mask;
    int supported = 0;
 
    if ((api_mask & (1 << __DRI_API_GLES)) != 0)
@@ -296,11 +308,12 @@ PVRDRIScreenSupportedAPIs(PVRDRIScreen *psPVRScreen)
 
 static GLboolean
 PVRDRICreateContext(gl_api eMesaAPI, const struct gl_config *psGLMode,
-                    __DRIcontext *psDRIContext,
+                    struct dri_context *psDRIContext,
                     const struct __DriverContextConfig *psCtxConfig,
-                    unsigned int *puError, void *pvSharedContextPrivate)
+                    unsigned int *puError,
+                    struct dri_context *psSharedContext)
 {
-   __DRIscreen *psDRIScreen = psDRIContext->driScreenPriv;
+   struct dri_screen *psDRIScreen = psDRIContext->screen;
    PVRDRIScreen *psPVRScreen = psDRIScreen->driverPrivate;
    PVRDRIContext *psPVRContext;
    struct DRISUPContext *psDRISUPContext;
@@ -308,7 +321,7 @@ PVRDRICreateContext(gl_api eMesaAPI, const struct gl_config *psGLMode,
    struct PVRDRIContextConfig sCtxConfig;
    PVRDRIAPIType eAPI;
 
-   psDRISUPSharedContext = getSharedContextImpl(pvSharedContextPrivate);
+   psDRISUPSharedContext = getSharedContextImpl(psSharedContext);
 
    sCtxConfig.uMajorVersion = psCtxConfig->major_version;
    sCtxConfig.uMinorVersion = psCtxConfig->minor_version;
@@ -324,7 +337,7 @@ PVRDRICreateContext(gl_api eMesaAPI, const struct gl_config *psGLMode,
       return GL_FALSE;
    }
 
-   psPVRContext->psDRIContext = psDRIContext;
+   psPVRContext->psDRIContext = opaque_dri_context(psDRIContext);
    psPVRContext->psPVRScreen = psPVRScreen;
 
    if (psGLMode)
@@ -366,8 +379,12 @@ PVRDRICreateContext(gl_api eMesaAPI, const struct gl_config *psGLMode,
       sCtxConfig.uPriority = psCtxConfig->priority;
    }
 
+   sCtxConfig.bProtected = (psCtxConfig->attribute_mask &
+                            __DRIVER_CONTEXT_ATTRIB_PROTECTED);
+
    *puError = DRISUPCreateContext(eAPI, &psPVRContext->sConfig, &sCtxConfig,
-                                  psDRIContext, psDRISUPSharedContext,
+                                  opaque_dri_context(psDRIContext),
+                                  psDRISUPSharedContext,
                                   psPVRScreen->psDRISUPScreen,
                                   &psDRISUPContext);
    if (*puError != __DRI_CTX_ERROR_SUCCESS)
@@ -401,7 +418,7 @@ ErrorContextFree:
 }
 
 static void
-PVRDRIDestroyContext(__DRIcontext *psDRIContext)
+PVRDRIDestroyContext(struct dri_context *psDRIContext)
 {
    PVRDRIContext *psPVRContext = psDRIContext->driverPrivate;
    PVRDRIScreen *psPVRScreen = psPVRContext->psPVRScreen;
@@ -417,15 +434,12 @@ PVRDRIDestroyContext(__DRIcontext *psDRIContext)
 }
 
 static GLboolean
-PVRDRICreateBuffer(__DRIscreen *psDRIScreen, __DRIdrawable *psDRIDrawable,
+PVRDRICreateBuffer(struct dri_screen *psDRIScreen,
+                   struct dri_drawable *psDRIDrawable,
                    const struct gl_config *psGLMode, GLboolean bIsPixmap)
 {
    PVRDRIScreen *psPVRScreen = psDRIScreen->driverPrivate;
    PVRDRIDrawable *psPVRDrawable = NULL;
-
-   /* No known callers ever set this to true */
-   if (bIsPixmap)
-      return GL_FALSE;
 
    if (!psGLMode) {
       __driUtilMessage("%s: Invalid GL config", __func__);
@@ -440,16 +454,18 @@ PVRDRICreateBuffer(__DRIscreen *psDRIScreen, __DRIdrawable *psDRIDrawable,
 
    psDRIDrawable->driverPrivate = (void *) psPVRDrawable;
    psPVRDrawable->iRefCount = 1;
-   psPVRDrawable->psDRIDrawable = psDRIDrawable;
+   psPVRDrawable->psDRIDrawable = opaque_dri_drawable(psDRIDrawable);
    psPVRDrawable->psPVRScreen = psPVRScreen;
    psPVRDrawable->sConfig.sGLMode = *psGLMode;
    psPVRDrawable->sConfig.iSupportedAPIs =
       PVRDRIScreenSupportedAPIs(psPVRScreen);
 
    psPVRDrawable->psDRISUPDrawable =
-      DRISUPCreateDrawable(psDRIDrawable, psPVRScreen->psDRISUPScreen,
-                           psDRIDrawable->loaderPrivate,
-                           &psPVRDrawable->sConfig);
+      DRISUPCreateDrawableType(opaque_dri_drawable(psDRIDrawable),
+                               psPVRScreen->psDRISUPScreen,
+                               psDRIDrawable->loaderPrivate,
+                               &psPVRDrawable->sConfig,
+                               (bool)bIsPixmap);
    if (!psPVRDrawable->psDRISUPDrawable) {
       __driUtilMessage("%s: Couldn't create DRI Support drawable",
                        __func__);
@@ -472,7 +488,7 @@ ErrorDrawableFree:
 }
 
 static void
-PVRDRIDestroyBuffer(__DRIdrawable *psDRIDrawable)
+PVRDRIDestroyBuffer(struct dri_drawable *psDRIDrawable)
 {
    PVRDRIDrawable *psPVRDrawable = psDRIDrawable->driverPrivate;
 
@@ -480,8 +496,9 @@ PVRDRIDestroyBuffer(__DRIdrawable *psDRIDrawable)
 }
 
 static GLboolean
-PVRDRIMakeCurrent(__DRIcontext *psDRIContext,
-                  __DRIdrawable *psDRIWrite, __DRIdrawable *psDRIRead)
+PVRDRIMakeCurrent(struct dri_context *psDRIContext,
+                  struct dri_drawable *psDRIWrite,
+                  struct dri_drawable *psDRIRead)
 {
    PVRDRIContext *psPVRContext = psDRIContext->driverPrivate;
    struct DRISUPDrawable *psDRISUPWrite;
@@ -515,19 +532,17 @@ ErrorUnlock:
    return GL_FALSE;
 }
 
-static GLboolean
-PVRDRIUnbindContext(__DRIcontext *psDRIContext)
+static void
+PVRDRIUnbindContext(struct dri_context *psDRIContext)
 {
    PVRDRIContext *psPVRContext = psDRIContext->driverPrivate;
 
    pvrdri_set_null_dispatch_table();
    DRISUPUnbindContext(psPVRContext->psDRISUPContext);
-
-   return GL_TRUE;
 }
 
 static __DRIbuffer *
-PVRDRIAllocateBuffer(__DRIscreen *psDRIScreen, unsigned int uAttachment,
+PVRDRIAllocateBuffer(struct dri_screen *psDRIScreen, unsigned int uAttachment,
                      unsigned int uFormat, int iWidth, int iHeight)
 {
    PVRDRIScreen *psPVRScreen = psDRIScreen->driverPrivate;
@@ -565,7 +580,7 @@ ErrorFreeDRIBuffer:
 }
 
 static void
-PVRDRIReleaseBuffer(__DRIscreen *psDRIScreen, __DRIbuffer *psDRIBuffer)
+PVRDRIReleaseBuffer(struct dri_screen *psDRIScreen, __DRIbuffer *psDRIBuffer)
 {
    struct PVRBuffer *psPVRBuffer = (struct PVRBuffer *) psDRIBuffer;
    PVRDRIScreen *psPVRScreen = psDRIScreen->driverPrivate;
@@ -596,35 +611,89 @@ PVRDRIGetXMLConfigOptions(const char *pszDriverName)
    return driGetOptionsXml(&asConfigOptions[0], ARRAY_SIZE(asConfigOptions));
 }
 
-const struct __DriverAPIRec pvr_driver_api = {
-   .InitScreen = PVRDRIInitScreen,
-   .DestroyScreen = PVRDRIDestroyScreen,
-   .CreateContext = PVRDRICreateContext,
-   .DestroyContext = PVRDRIDestroyContext,
-   .CreateBuffer = PVRDRICreateBuffer,
-   .DestroyBuffer = PVRDRIDestroyBuffer,
-   .SwapBuffers = NULL,
-   .MakeCurrent = PVRDRIMakeCurrent,
-   .UnbindContext = PVRDRIUnbindContext,
-   .AllocateBuffer = PVRDRIAllocateBuffer,
-   .ReleaseBuffer = PVRDRIReleaseBuffer,
+static bool
+PVRDRICheckDriverCompatibility(int iFdRenderGPU,
+                               const char *psDriverNameRenderGPU,
+                               int iFdDisplayGPU,
+                               const char *psDriverNameDisplayGPU)
+{
+   bool bCompat;
+
+   __driUtilMessage("%s: Render driver name: %s FD: %d", __func__,
+                    psDriverNameRenderGPU, iFdRenderGPU);
+   __driUtilMessage("%s: Display driver name: %s FD: %d", __func__,
+                    psDriverNameDisplayGPU ? psDriverNameDisplayGPU : "",
+                    iFdDisplayGPU);
+#if defined(PVR_DRIVER_ALIAS_STRING)
+   __driUtilMessage("%s: PVR driver alias: %s", __func__,
+                    PVR_DRIVER_ALIAS_STRING);
+#endif
+
+   if (!psDriverNameDisplayGPU)
+      bCompat = false;
+   else if (!strcmp(psDriverNameDisplayGPU, psDriverNameRenderGPU))
+      bCompat = true;
+   else if (!strcmp(psDriverNameDisplayGPU, "pvr"))
+      bCompat = true;
+#if defined(PVR_DRIVER_ALIAS_STRING)
+   else if (!strcmp(psDriverNameDisplayGPU, PVR_DRIVER_ALIAS_STRING))
+      bCompat = true;
+#endif
+   else
+      bCompat = false;
+
+   __driUtilMessage("%s: Render and display drivers are %s", __func__,
+   bCompat ? "compatible" : "incompatible");
+
+   return bCompat;
+}
+
+static int
+PVRDRIQueryCompatibleRenderOnlyDeviceFd(int iKmsOnlyFd)
+{
+   return DRISUPQueryCompatibleRenderOnlyDeviceFd(iKmsOnlyFd);
+}
+
+static const __DRIDriverAPIExtension pvr_driver_api_extension = {
+   .base = {__DRI_DRIVER_API, 2},
+   .initScreen = PVRDRIInitScreen,
+   .destroyScreen = PVRDRIDestroyScreen,
+   .createContext = PVRDRICreateContext,
+   .destroyContext = PVRDRIDestroyContext,
+   .createBuffer = PVRDRICreateBuffer,
+   .destroyBuffer = PVRDRIDestroyBuffer,
+   .makeCurrent = PVRDRIMakeCurrent,
+   .unbindContext = PVRDRIUnbindContext,
+   .allocateBuffer = PVRDRIAllocateBuffer,
+   .releaseBuffer = PVRDRIReleaseBuffer,
 };
 
-static const struct __DRIDriverVtableExtensionRec pvr_vtable = {
-   .base = {__DRI_DRIVER_VTABLE, 1},
-   .vtable = &pvr_driver_api,
+static const __DRImesaCoreExtension pvr_mesa_core_extension = {
+   .base = {__DRI_MESA, 1},
+   .version_string = MESA_INTERFACE_VERSION_STRING,
+   .createNewScreen = driCreateNewScreen2,
+   .createContext = driCreateContextAttribs,
+   .initScreen = NULL,
+   .queryCompatibleRenderOnlyDeviceFd = PVRDRIQueryCompatibleRenderOnlyDeviceFd,
 };
 
-const __DRIconfigOptionsExtension pvr_config_options = {
+static const __DRIconfigOptionsExtension pvr_config_options = {
    .base = { __DRI_CONFIG_OPTIONS, 2 },
    .getXml = PVRDRIGetXMLConfigOptions,
 };
 
+static const __DRIdriverCompatibilityExtension pvr_driver_compatibility = {
+   .base = { __DRI_DRIVER_COMPATIBILITY, 1 },
+   .checkDriverCompatibility = PVRDRICheckDriverCompatibility,
+};
+
 const __DRIextension *pvr_driver_extensions[] = {
    &driCoreExtension.base,
+   &pvr_mesa_core_extension.base,
    &driImageDriverExtension.base,
    &pvrDRI2Extension.base,
-   &pvr_vtable.base,
    &pvr_config_options.base,
+   &pvr_driver_compatibility.base,
+   &pvr_driver_api_extension.base,
    NULL
 };

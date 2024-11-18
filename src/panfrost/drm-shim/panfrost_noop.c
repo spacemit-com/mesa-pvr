@@ -1,6 +1,7 @@
 /*
  * Copyright (C) 2021 Icecream95
  * Copyright (C) 2019 Google LLC
+ * Copyright (C) 2024 Collabora, Ltd.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a
  * copy of this software and associated documentation files (the "Software"),
@@ -47,8 +48,7 @@ pan_ioctl_get_param(int fd, unsigned long request, void *arg)
    struct drm_panfrost_get_param *gp = arg;
 
    switch (gp->param) {
-   case DRM_PANFROST_PARAM_GPU_PROD_ID:
-   {
+   case DRM_PANFROST_PARAM_GPU_PROD_ID: {
       char *override_version = getenv("PAN_GPU_ID");
 
       if (override_version)
@@ -75,6 +75,14 @@ pan_ioctl_get_param(int fd, unsigned long request, void *arg)
    case DRM_PANFROST_PARAM_THREAD_TLS_ALLOC:
    case DRM_PANFROST_PARAM_AFBC_FEATURES:
       gp->value = 0;
+      return 0;
+   case DRM_PANFROST_PARAM_MEM_FEATURES:
+      /* lazy default, but works for the purposes of drm_shim */
+      gp->value = 0x0;
+      return 0;
+   case DRM_PANFROST_PARAM_MMU_FEATURES:
+      /* default for most hardware so far */
+      gp->value = 0x00280030;
       return 0;
    default:
       fprintf(stderr, "Unknown DRM_IOCTL_PANFROST_GET_PARAM %d\n", gp->param);

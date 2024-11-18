@@ -311,6 +311,35 @@ pvr_mesa_wsi_surface_destroy(struct pvr_mesa_wsi *mwsi,
                              const VkAllocationCallbacks *pAllocator);
 
 /*
+ * The following is available in version 2 of the interface.
+ * Version 2 also supports the version 1 interface.
+ */
+VkResult
+pvr_mesa_wsi_create_headless_surface(struct pvr_mesa_wsi *mwsi,
+                                     const VkAllocationCallbacks *pAllocator,
+                                     const VkHeadlessSurfaceCreateInfoEXT *pCreateInfo,
+                                     VkSurfaceKHR *pSurface);
+/*
+ * The following is available in version 3 of the interface.
+ * Version 3 also supports the version 2 interface.
+ */
+VkResult
+pvr_mesa_wsi_common_wait_for_present(struct pvr_mesa_wsi *mwsi,
+                                     VkSwapchainKHR swapchain,
+                                     uint64_t presentId,
+                                     uint64_t timeout);
+
+/*
+ * Version 4 of the interface indicates VK_EXT_physical_device_drm can
+ * be fully functional in Vulkan, as the information returned is no
+ * longer used to determine whether the render and display GPUs are
+ * the same for the PVR driver.
+ *
+ * Version 4 provides no new functions. It also supports version 3
+ * of the interface.
+ */
+
+/*
  * Functions defined in the PowerVR DDK for use by Mesa.
  * All functions have a "pvr_vk_mesa_wsi" prefix.
  * Since the introduction of version 1 of the interface, the following
@@ -326,5 +355,13 @@ pvr_vk_mesa_wsi_sym_addr(VkPhysicalDevice physicalDevice,
  */
 uint32_t
 pvr_vk_mesa_wsi_get_version(VkPhysicalDevice physicalDevice);
+
+/*
+ * The following is available in version 2 of the interface.
+ * Version 2 also supports the version 1 interface.
+ */
+bool
+pvr_vk_mesa_wsi_device_extension_supported(VkPhysicalDevice physicalDevice,
+                                           const char *name);
 
 #endif /* PVR_MESA_WSI_INTERFACE_H */

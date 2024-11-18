@@ -26,6 +26,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#include "util/log.h"
 #include "vk_alloc.h"
 #include "vk_dispatch_table.h"
 #include <vulkan/vulkan.h>
@@ -53,6 +54,11 @@ extern const struct vk_device_entrypoint_table wsi_device_entrypoints;
 #define VK_STRUCTURE_TYPE_WSI_IMAGE_CREATE_INFO2_MESA (VkStructureType)1000001007
 #define VK_STRUCTURE_TYPE_WSI_MEMORY_ALLOCATE_INFO2_MESA (VkStructureType)1000001008
 
+#define VK_STRUCTURE_TYPE_WSI_IMAGE_CREATE_INFO_MESA_cast struct wsi_image_create_info
+#define VK_STRUCTURE_TYPE_WSI_MEMORY_ALLOCATE_INFO_MESA_cast struct wsi_memory_allocate_info
+#define VK_STRUCTURE_TYPE_WSI_SURFACE_SUPPORTED_COUNTERS_MESA_cast struct wsi_surface_supported_counters
+#define VK_STRUCTURE_TYPE_WSI_MEMORY_SIGNAL_SUBMIT_INFO_MESA_cast struct wsi_memory_signal_submit_info
+
 /* This is always chained to VkImageCreateInfo when a wsi image is created.
  * It indicates that the image can be transitioned to/from
  * VK_IMAGE_LAYOUT_PRESENT_SRC_KHR.
@@ -62,8 +68,8 @@ struct wsi_image_create_info {
     const void *pNext;
     bool scanout;
 
-    /* if true, the image is a buffer blit source */
-    bool buffer_blit_src;
+    /* if true, the image is a blit source */
+    bool blit_src;
 };
 
 struct wsi_memory_allocate_info {
@@ -101,10 +107,11 @@ struct wsi_memory_allocate_info2 {
 };
 
 struct wsi_interface;
+struct vk_instance;
 
 struct driOptionCache;
 
-#define VK_ICD_WSI_PLATFORM_MAX (VK_ICD_WSI_PLATFORM_DISPLAY + 1)
+#define VK_ICD_WSI_PLATFORM_MAX (VK_ICD_WSI_PLATFORM_HEADLESS + 1)
 
 struct wsi_device {
    /* Allocator for the instance */
@@ -113,12 +120,10 @@ struct wsi_device {
    VkPhysicalDevice pdevice;
    VkPhysicalDeviceMemoryProperties memory_props;
    uint32_t queue_family_count;
+   uint64_t queue_supports_blit;
 
    VkPhysicalDeviceDrmPropertiesEXT drm_info;
-
-#if defined(VULKAN_WSI_USE_PCI_BUS_INFO)
    VkPhysicalDevicePCIBusInfoPropertiesEXT pci_bus_info;
-#endif
 
    VkExternalSemaphoreHandleTypeFlags semaphore_export_handle_types;
 
@@ -146,6 +151,11 @@ struct wsi_device {
    /* List of fences to signal when hotplug event happens. */
    struct list_head hotplug_fences;
 
+   /* Create headless swapchains. */
+   bool force_headless_swapchain;
+
+   bool force_swapchain_to_currentExtent;
+
    struct {
       /* Override the minimum number of images on the swapchain.
        * 0 = no override */
@@ -165,7 +175,19 @@ struct wsi_device {
        * true.
        */
       bool xwaylandWaitReady;
+
+      /* adds an extra minImageCount when running under xwayland */
+      bool extra_xwayland_image;
    } x11;
+
+   struct {
+      void *(*get_d3d12_command_queue)(VkDevice device);
+      /* Needs to be per VkDevice, not VkPhysicalDevice, depends on queue config */
+      bool (*requires_blits)(VkDevice device);
+      VkResult (*create_image_memory)(VkDevice device, void *resource,
+                                      const VkAllocationCallbacks *alloc,
+                                      VkDeviceMemory *out);
+   } win32;
 
    bool sw;
 
@@ -186,6 +208,12 @@ struct wsi_device {
     * vk_sync must support CPU waits.
     */
    bool signal_fence_with_memory;
+
+   /* Whether present_wait functionality is enabled on the device.
+    * In this case, we have to create an extra timeline semaphore
+    * to be able to synchronize with the WSI present semaphore being unsignalled.
+    * This requires VK_KHR_timeline_semaphore. */
+   bool khr_present_wait;
 
    /*
     * This sets the ownership for a WSI memory object:
@@ -213,7 +241,11 @@ struct wsi_device {
     * A driver can implement this callback to return a special queue to execute
     * buffer blits.
     */
-   VkQueue (*get_buffer_blit_queue)(VkDevice device);
+   VkQueue (*get_blit_queue)(VkDevice device);
+
+   bool ext_attachment_feedback_loop_layout;
+
+   bool ext_pci_bus_info;
 
 #define WSI_CB(cb) PFN_vk##cb cb
    WSI_CB(AllocateMemory);
@@ -222,6 +254,7 @@ struct wsi_device {
    WSI_CB(BindImageMemory);
    WSI_CB(BeginCommandBuffer);
    WSI_CB(CmdPipelineBarrier);
+   WSI_CB(CmdCopyImage);
    WSI_CB(CmdCopyImageToBuffer);
    WSI_CB(CreateBuffer);
    WSI_CB(CreateCommandPool);
@@ -237,12 +270,13 @@ struct wsi_device {
    WSI_CB(FreeMemory);
    WSI_CB(FreeCommandBuffers);
    WSI_CB(GetBufferMemoryRequirements);
+   WSI_CB(GetFenceStatus);
    WSI_CB(GetImageDrmFormatModifierPropertiesEXT);
    WSI_CB(GetImageMemoryRequirements);
    WSI_CB(GetImageSubresourceLayout);
    WSI_CB(GetMemoryFdKHR);
    WSI_CB(GetPhysicalDeviceFormatProperties);
-   WSI_CB(GetPhysicalDeviceFormatProperties2KHR);
+   WSI_CB(GetPhysicalDeviceFormatProperties2);
    WSI_CB(GetPhysicalDeviceImageFormatProperties2);
    WSI_CB(GetSemaphoreFdKHR);
    WSI_CB(ResetFences);
@@ -250,12 +284,18 @@ struct wsi_device {
    WSI_CB(WaitForFences);
    WSI_CB(MapMemory);
    WSI_CB(UnmapMemory);
+   WSI_CB(WaitSemaphores);
 #undef WSI_CB
 
     struct wsi_interface *                  wsi[VK_ICD_WSI_PLATFORM_MAX];
 };
 
 typedef PFN_vkVoidFunction (VKAPI_PTR *WSI_FN_GetPhysicalDeviceProcAddr)(VkPhysicalDevice physicalDevice, const char* pName);
+
+struct wsi_device_options {
+   bool sw_device;
+   bool extra_xwayland_image;
+};
 
 VkResult
 wsi_device_init2(struct wsi_device *wsi,
@@ -264,7 +304,7 @@ wsi_device_init2(struct wsi_device *wsi,
                  const VkAllocationCallbacks *alloc,
                  int display_fd,
                  const struct driOptionCache *dri_options,
-                 bool sw_device,
+                 const struct wsi_device_options *device_options,
                  bool opaque_vk_handles,
                  const struct vk_device_extension_table *device_extensions);
 
@@ -275,7 +315,7 @@ wsi_device_init(struct wsi_device *wsi,
                 const VkAllocationCallbacks *alloc,
                 int display_fd,
                 const struct driOptionCache *dri_options,
-                bool sw_device);
+                const struct wsi_device_options *device_options);
 
 void
 wsi_device_finish(struct wsi_device *wsi,
@@ -393,9 +433,28 @@ wsi_common_bind_swapchain_image(const struct wsi_device *wsi,
                                 VkSwapchainKHR _swapchain,
                                 uint32_t image_idx);
 
+bool
+wsi_common_vk_instance_supports_present_wait(const struct vk_instance *instance);
+
+VkImageUsageFlags
+wsi_caps_get_image_usage(void);
+
+VkResult
+wsi_common_wait_for_present(VkSwapchainKHR _swapchain,
+                            uint64_t presentId, uint64_t timeout);
+
 void
 wsi_surface_destroy(VkSurfaceKHR _surface,
                     const VkAllocationCallbacks *pAllocator);
+
+#define wsi_common_vk_warn_once(warning) \
+   do { \
+      static int warned = false; \
+      if (!warned) { \
+         mesa_loge(warning); \
+         warned = true; \
+      } \
+   } while (0)
 
 #ifdef __cplusplus
 }

@@ -36,6 +36,9 @@
 #include "dri_util.h"
 #include "pvrdri_support.h"
 
+#define PVRDRI_STRINGIFY_HELPER(x) # x
+#define PVRDRI_STRINGIFY(x) PVRDRI_STRINGIFY_HELPER(x)
+
 struct PVRDRIConfigRec {
    struct gl_config sGLMode;
    int iSupportedAPIs;

@@ -22,9 +22,12 @@
  * THE SOFTWARE.
  */
 
+#include <alloca.h>
 #include <assert.h>
 
 #include "dri_screen.h"
+#include "dri_drawable.h"
+
 #include "pvrdri.h"
 
 int
@@ -32,8 +35,8 @@ MODSUPGetBuffers(__DRIdrawable *psDRIDrawable, unsigned int uFourCC,
                  uint32_t *puStamp, void *pvLoaderPrivate,
                  uint32_t uBufferMask, struct PVRDRIImageList *psImageList)
 {
-   PVRDRIDrawable *psPVRDrawable = psDRIDrawable->driverPrivate;
-   __DRIscreen *psDRIScreen = psDRIDrawable->driScreenPriv;
+   PVRDRIDrawable *psPVRDrawable = dri_drawable(psDRIDrawable)->driverPrivate;
+   struct dri_screen *dri_screen = dri_drawable(psDRIDrawable)->screen;
    struct __DRIimageList sDRIList;
    int res;
 
@@ -46,11 +49,11 @@ MODSUPGetBuffers(__DRIdrawable *psDRIDrawable, unsigned int uFourCC,
       psPVRDrawable->uFourCC = uFourCC;
    }
 
-   res = psDRIScreen->image.loader->getBuffers(psDRIDrawable,
-                                               psPVRDrawable->uDRIFormat,
-                                               puStamp,
-                                               pvLoaderPrivate,
-                                               uBufferMask, &sDRIList);
+   res = dri_screen->image.loader->getBuffers(psDRIDrawable,
+                                              psPVRDrawable->uDRIFormat,
+                                              puStamp,
+                                              pvLoaderPrivate,
+                                              uBufferMask, &sDRIList);
 
    if (res) {
       psImageList->uImageMask = sDRIList.image_mask;
@@ -76,9 +79,13 @@ MODSUPCreateConfigs(__DRIconfig ***pppsConfigs, __DRIscreen *psDRIScreen,
 {
    __DRIconfig **ppsConfigs;
    mesa_format eFormat = PVRDRIMesaFormatToMesaFormat(iPVRDRIMesaFormat);
+   bool *pbDBModes = alloca(sizeof(*pbDBModes) * uNumDBModes);
    unsigned int i;
 
    (void) psDRIScreen;
+
+   for (i = 0; i < uNumDBModes; i++)
+      pbDBModes[i] = (puDBModes[i] != 0);
 
    switch (eFormat) {
    case MESA_FORMAT_NONE:
@@ -97,7 +104,7 @@ MODSUPCreateConfigs(__DRIconfig ***pppsConfigs, __DRIscreen *psDRIScreen,
                  "Size mismatch between GLenum and unsigned int");
 
    ppsConfigs = driCreateConfigs(eFormat, puDepthBits, puStencilBits,
-                                 uNumDepthStencilBits, (GLenum *) puDBModes,
+                                 uNumDepthStencilBits, pbDBModes,
                                  uNumDBModes, puMSAASamples, uNumMSAAModes,
                                  bEnableAccum, bColorDepthMatch,
                                  iYUVDepthRange, iYUVCSCStandard);
@@ -129,23 +136,23 @@ struct __DRIimageRec *
 MODSUPLookupEGLImage(__DRIscreen *psDRIScreen, void *pvImage,
                      void *pvLoaderPrivate)
 {
-   return psDRIScreen->dri2.image->lookupEGLImage(psDRIScreen,
-                                                  pvImage,
-                                                  pvLoaderPrivate);
+   return dri_screen(psDRIScreen)->dri2.image->lookupEGLImage(psDRIScreen,
+                                                              pvImage,
+                                                              pvLoaderPrivate);
 }
 
 
 unsigned int
 MODSUPGetCapability(__DRIscreen *psDRIScreen, unsigned int uCapability)
 {
-   if (psDRIScreen->image.loader->base.version >= 2 &&
-       psDRIScreen->image.loader->getCapability) {
-      enum dri_loader_cap eCapability =
-         (enum dri_loader_cap) uCapability;
+   struct dri_screen *screen = dri_screen(psDRIScreen);
 
-      return psDRIScreen->image.loader->getCapability(
-         psDRIScreen->loaderPrivate,
-         eCapability);
+   if (screen->image.loader->base.version >= 2 &&
+       screen->image.loader->getCapability) {
+      enum dri_loader_cap eCapability = (enum dri_loader_cap) uCapability;
+
+      return screen->image.loader->getCapability(screen->loaderPrivate,
+                                                 eCapability);
    }
 
    return 0;
@@ -155,9 +162,11 @@ int
 MODSUPGetDisplayFD(__DRIscreen *psDRIScreen, void *pvLoaderPrivate)
 {
 #if __DRI_IMAGE_LOADER_VERSION >= 5
-   if (psDRIScreen->image.loader->base.version >= 5 &&
-       psDRIScreen->image.loader->getDisplayFD)
-      return psDRIScreen->image.loader->getDisplayFD(pvLoaderPrivate);
+   struct dri_screen *screen = dri_screen(psDRIScreen);
+
+   if (screen->image.loader->base.version >= 5 &&
+       screen->image.loader->getDisplayFD)
+      return screen->image.loader->getDisplayFD(pvLoaderPrivate);
 #else
    (void) psDRIScreen;
    (void) pvLoaderPrivate;
@@ -295,18 +304,18 @@ void
 MODSUPFlushFrontBuffer(struct __DRIdrawableRec *psDRIDrawable,
                        void *pvLoaderPrivate)
 {
-   PVRDRIDrawable *psPVRDrawable = psDRIDrawable->driverPrivate;
-   __DRIscreen *psDRIScreen = psDRIDrawable->driScreenPriv;
+   PVRDRIDrawable *psPVRDrawable = dri_drawable(psDRIDrawable)->driverPrivate;
+   struct dri_screen *dri_screen = dri_drawable(psDRIDrawable)->screen;
 
    if (!psPVRDrawable->sConfig.sGLMode.doubleBufferMode)
-      psDRIScreen->image.loader->flushFrontBuffer(psDRIDrawable,
-                                                  pvLoaderPrivate);
+      dri_screen->image.loader->flushFrontBuffer(psDRIDrawable,
+                                                 pvLoaderPrivate);
 }
 
 void *
 MODSUPDrawableGetReferenceHandle(struct __DRIdrawableRec *psDRIDrawable)
 {
-   PVRDRIDrawable *psPVRDrawable = psDRIDrawable->driverPrivate;
+   PVRDRIDrawable *psPVRDrawable = dri_drawable(psDRIDrawable)->driverPrivate;
 
    return psPVRDrawable;
 }
@@ -331,8 +340,9 @@ void
 MODSUPDestroyLoaderImageState(const struct __DRIscreenRec *psDRIScreen,
                               void *pvLoaderPrivate)
 {
-   const __DRIimageLoaderExtension *psImageLoader = psDRIScreen->image.loader;
-   const __DRIdri2LoaderExtension *psDRI2Loader = psDRIScreen->dri2.loader;
+   const struct dri_screen *screen = dri_screen((struct __DRIscreenRec *)psDRIScreen);
+   const __DRIimageLoaderExtension *psImageLoader = screen->image.loader;
+   const __DRIdri2LoaderExtension *psDRI2Loader = screen->dri2.loader;
 
    if (psImageLoader && psImageLoader->base.version >= 4 &&
        psImageLoader->destroyLoaderImageState) {

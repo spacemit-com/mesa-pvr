@@ -61,6 +61,10 @@
 #include "dri_util.h"
 #include "dri_query_renderer.h"
 
+#include "dri_screen.h"
+#include "dri_context.h"
+#include "dri_drawable.h"
+
 #include "dri_support.h"
 #include "pvrdri.h"
 
@@ -81,8 +85,8 @@ static void
 PVRDRIExtSetTexBuffer(__DRIcontext *psDRIContext, GLint iTarget,
                       GLint iFormat, __DRIdrawable *psDRIDrawable)
 {
-   PVRDRIDrawable *psPVRDrawable = psDRIDrawable->driverPrivate;
-   PVRDRIContext *psPVRContext = psDRIContext->driverPrivate;
+   PVRDRIDrawable *psPVRDrawable = dri_drawable(psDRIDrawable)->driverPrivate;
+   PVRDRIContext *psPVRContext = dri_context(psDRIContext)->driverPrivate;
 
    DRISUPSetTexBuffer2(psPVRContext->psDRISUPContext,
                        iTarget, iFormat, psPVRDrawable->psDRISUPDrawable);
@@ -92,8 +96,8 @@ static void
 PVRDRIExtReleaseTexBuffer(__DRIcontext *psDRIContext, GLint iTarget,
                           __DRIdrawable *psDRIDrawable)
 {
-   PVRDRIDrawable *psPVRDrawable = psDRIDrawable->driverPrivate;
-   PVRDRIContext *psPVRContext = psDRIContext->driverPrivate;
+   PVRDRIDrawable *psPVRDrawable = dri_drawable(psDRIDrawable)->driverPrivate;
+   PVRDRIContext *psPVRContext = dri_context(psDRIContext)->driverPrivate;
 
    DRISUPReleaseTexBuffer(psPVRContext->psDRISUPContext,
                           iTarget, psPVRDrawable->psDRISUPDrawable);
@@ -113,7 +117,7 @@ static __DRItexBufferExtension pvrDRITexBufferExtension = {
 static void
 PVRDRI2Flush(__DRIdrawable *psDRIDrawable)
 {
-   PVRDRIDrawable *psPVRDrawable = psDRIDrawable->driverPrivate;
+   PVRDRIDrawable *psPVRDrawable = dri_drawable(psDRIDrawable)->driverPrivate;
 
    DRISUPFlush(psPVRDrawable->psDRISUPDrawable);
 }
@@ -121,7 +125,7 @@ PVRDRI2Flush(__DRIdrawable *psDRIDrawable)
 static void
 PVRDRI2Invalidate(__DRIdrawable *psDRIDrawable)
 {
-   PVRDRIDrawable *psPVRDrawable = psDRIDrawable->driverPrivate;
+   PVRDRIDrawable *psPVRDrawable = dri_drawable(psDRIDrawable)->driverPrivate;
 
    DRISUPInvalidate(psPVRDrawable->psDRISUPDrawable);
 }
@@ -132,11 +136,11 @@ PVRDRI2FlushWithFlags(__DRIcontext *psDRIContext,
                       unsigned int uFlags,
                       enum __DRI2throttleReason eThrottleReason)
 {
-   PVRDRIContext *psPVRContext = psDRIContext->driverPrivate;
+   PVRDRIContext *psPVRContext = dri_context(psDRIContext)->driverPrivate;
    struct DRISUPDrawable *psDRISUPDrawable;
 
    if ((uFlags & __DRI2_FLUSH_DRAWABLE) != 0) {
-      PVRDRIDrawable *psPVRDrawable = psDRIDrawable->driverPrivate;
+      PVRDRIDrawable *psPVRDrawable = dri_drawable(psDRIDrawable)->driverPrivate;
 
       psDRISUPDrawable = psPVRDrawable->psDRISUPDrawable;
    } else {
@@ -162,7 +166,7 @@ PVRDRICreateImageFromName(__DRIscreen *psDRIScreen, int iWidth, int iHeight,
                           int iFormat, int iName, int iPitch,
                           void *pvLoaderPrivate)
 {
-   PVRDRIScreen *psPVRScreen = psDRIScreen->driverPrivate;
+   PVRDRIScreen *psPVRScreen = dri_screen(psDRIScreen)->driverPrivate;
    int iFourCC = PVRDRIFormatToFourCC(iFormat);
 
    return DRISUPCreateImageFromName(psPVRScreen->psDRISUPScreen,
@@ -174,7 +178,7 @@ static __DRIimage *
 PVRDRICreateImageFromRenderbuffer(__DRIcontext *psDRIContext,
                                   int iRenderBuffer, void *pvLoaderPrivate)
 {
-   PVRDRIContext *psPVRContext = psDRIContext->driverPrivate;
+   PVRDRIContext *psPVRContext = dri_context(psDRIContext)->driverPrivate;
 
    return DRISUPCreateImageFromRenderbuffer(psPVRContext->psDRISUPContext,
                                             iRenderBuffer, pvLoaderPrivate);
@@ -190,7 +194,7 @@ static __DRIimage *
 PVRDRICreateImage(__DRIscreen *psDRIScreen, int iWidth, int iHeight,
                   int iFormat, unsigned int uUse, void *pvLoaderPrivate)
 {
-   PVRDRIScreen *psPVRScreen = psDRIScreen->driverPrivate;
+   PVRDRIScreen *psPVRScreen = dri_screen(psDRIScreen)->driverPrivate;
    int iFourCC = PVRDRIFormatToFourCC(iFormat);
 
    return DRISUPCreateImage(psPVRScreen->psDRISUPScreen, iWidth, iHeight,
@@ -234,7 +238,7 @@ PVRDRICreateImageFromNames(__DRIscreen *psDRIScreen, int iWidth, int iHeight,
                            int *piStrides, int *piOffsets,
                            void *pvLoaderPrivate)
 {
-   PVRDRIScreen *psPVRScreen = psDRIScreen->driverPrivate;
+   PVRDRIScreen *psPVRScreen = dri_screen(psDRIScreen)->driverPrivate;
 
    return DRISUPCreateImageFromNames(psPVRScreen->psDRISUPScreen,
                                      iWidth, iHeight, iFourCC,
@@ -253,7 +257,7 @@ PVRDRICreateImageFromTexture(__DRIcontext *psDRIContext, int iTarget,
                              unsigned int uTexture, int iDepth, int iLevel,
                              unsigned int *puError, void *pvLoaderPrivate)
 {
-   PVRDRIContext *psPVRContext = psDRIContext->driverPrivate;
+   PVRDRIContext *psPVRContext = dri_context(psDRIContext)->driverPrivate;
    int iEGLTarget;
 
    switch (iTarget) {
@@ -284,7 +288,7 @@ PVRDRICreateImageFromFds(__DRIscreen *psDRIScreen, int iWidth, int iHeight,
                          int *piStrides, int *piOffsets,
                          void *pvLoaderPrivate)
 {
-   PVRDRIScreen *psPVRScreen = psDRIScreen->driverPrivate;
+   PVRDRIScreen *psPVRScreen = dri_screen(psDRIScreen)->driverPrivate;
 
    return DRISUPCreateImageFromFDs(psPVRScreen->psDRISUPScreen,
                                    iWidth, iHeight, iFourCC, piFDs, iNumFDs,
@@ -302,7 +306,7 @@ PVRDRICreateImageFromDmaBufs(__DRIscreen *psDRIScreen,
                              enum __DRIChromaSiting eVertSiting,
                              unsigned int *puError, void *pvLoaderPrivate)
 {
-   PVRDRIScreen *psPVRScreen = psDRIScreen->driverPrivate;
+   PVRDRIScreen *psPVRScreen = dri_screen(psDRIScreen)->driverPrivate;
 
    return DRISUPCreateImageFromDmaBufs(psPVRScreen->psDRISUPScreen,
                                        iWidth, iHeight, iFourCC,
@@ -321,7 +325,7 @@ PVRDRIBlitImage(__DRIcontext *psDRIContext,
                 int iSrcX0, int iSrcY0, int iSrcWidth, int iSrcHeight,
                 int iFlushFlag)
 {
-   PVRDRIContext *psPVRContext = psDRIContext->driverPrivate;
+   PVRDRIContext *psPVRContext = dri_context(psDRIContext)->driverPrivate;
 
    return DRISUPBlitImage(psPVRContext->psDRISUPContext,
                           psDst, psSrc,
@@ -333,7 +337,7 @@ PVRDRIBlitImage(__DRIcontext *psDRIContext,
 static int
 PVRDRIGetCapabilities(__DRIscreen *psDRIScreen)
 {
-   PVRDRIScreen *psPVRScreen = psDRIScreen->driverPrivate;
+   PVRDRIScreen *psPVRScreen = dri_screen(psDRIScreen)->driverPrivate;
 
    return DRISUPGetImageCapabilities(psPVRScreen->psDRISUPScreen);
 }
@@ -343,7 +347,7 @@ PVRDRIMapImage(__DRIcontext *psDRIContext, __DRIimage *psImage,
                int iX0, int iY0, int iWidth, int iHeight,
                unsigned int iFlags, int *piStride, void **ppvData)
 {
-   PVRDRIContext *psPVRContext = psDRIContext->driverPrivate;
+   PVRDRIContext *psPVRContext = dri_context(psDRIContext)->driverPrivate;
 
    return DRISUPMapImage(psPVRContext->psDRISUPContext, psImage,
                          iX0, iY0, iWidth, iHeight, iFlags, piStride,
@@ -354,7 +358,7 @@ static void
 PVRDRIUnmapImage(__DRIcontext *psDRIContext, __DRIimage *psImage,
                  void *pvData)
 {
-   PVRDRIContext *psPVRContext = psDRIContext->driverPrivate;
+   PVRDRIContext *psPVRContext = dri_context(psDRIContext)->driverPrivate;
 
    return DRISUPUnmapImage(psPVRContext->psDRISUPContext, psImage, pvData);
 }
@@ -366,7 +370,7 @@ PVRDRICreateImageWithModifiers(__DRIscreen *psDRIScreen,
                                const unsigned int uModifierCount,
                                void *pvLoaderPrivate)
 {
-   PVRDRIScreen *psPVRScreen = psDRIScreen->driverPrivate;
+   PVRDRIScreen *psPVRScreen = dri_screen(psDRIScreen)->driverPrivate;
    int iFourCC = PVRDRIFormatToFourCC(iFormat);
 
    return DRISUPCreateImageWithModifiers(psPVRScreen->psDRISUPScreen,
@@ -387,7 +391,7 @@ PVRDRICreateImageFromDmaBufs2(__DRIscreen *psDRIScreen,
                               enum __DRIChromaSiting eVertSiting,
                               unsigned int *puError, void *pvLoaderPrivate)
 {
-   PVRDRIScreen *psPVRScreen = psDRIScreen->driverPrivate;
+   PVRDRIScreen *psPVRScreen = dri_screen(psDRIScreen)->driverPrivate;
 
    return DRISUPCreateImageFromDMABufs2(psPVRScreen->psDRISUPScreen,
                                         iWidth, iHeight, iFourCC, uModifier,
@@ -399,34 +403,34 @@ PVRDRICreateImageFromDmaBufs2(__DRIscreen *psDRIScreen,
                                         puError, pvLoaderPrivate);
 }
 
-static GLboolean
+static bool
 PVRDRIQueryDmaBufFormats(__DRIscreen *psDRIScreen, int iMax,
                          int *piFormats, int *piCount)
 {
-   PVRDRIScreen *psPVRScreen = psDRIScreen->driverPrivate;
+   PVRDRIScreen *psPVRScreen = dri_screen(psDRIScreen)->driverPrivate;
 
    return DRISUPQueryDMABufFormats(psPVRScreen->psDRISUPScreen, iMax,
                                    piFormats, piCount);
 }
 
-static GLboolean
+static bool
 PVRDRIQueryDmaBufModifiers(__DRIscreen *psDRIScreen, int iFourCC, int iMax,
                            uint64_t *puModifiers,
                            unsigned int *puExternalOnly, int *piCount)
 {
-   PVRDRIScreen *psPVRScreen = psDRIScreen->driverPrivate;
+   PVRDRIScreen *psPVRScreen = dri_screen(psDRIScreen)->driverPrivate;
 
    return DRISUPQueryDMABufModifiers(psPVRScreen->psDRISUPScreen, iFourCC,
                                      iMax,
                                      puModifiers, puExternalOnly, piCount);
 }
 
-static GLboolean
+static bool
 PVRDRIQueryDmaBufFormatModifierAttribs(__DRIscreen *psDRIScreen,
                                        uint32_t uFourCC, uint64_t uModifier,
                                        int iAttrib, uint64_t *puValue)
 {
-   PVRDRIScreen *psPVRScreen = psDRIScreen->driverPrivate;
+   PVRDRIScreen *psPVRScreen = dri_screen(psDRIScreen)->driverPrivate;
    struct DRISUPScreen *psDRISUPScreen = psPVRScreen->psDRISUPScreen;
 
    return DRISUPQueryDMABufFormatModifierAttribs(psDRISUPScreen, uFourCC,
@@ -438,7 +442,7 @@ PVRDRICreateImageFromRenderbuffer2(__DRIcontext *psDRIContext,
                                    int iRenderBuffer, void *pvLoaderPrivate,
                                    unsigned int *puError)
 {
-   PVRDRIContext *psPVRContext = psDRIContext->driverPrivate;
+   PVRDRIContext *psPVRContext = dri_context(psDRIContext)->driverPrivate;
    struct DRISUPContext *psDRISUPContext = psPVRContext->psDRISUPContext;
 
    return DRISUPCreateImageFromRenderBuffer2(psDRISUPContext, iRenderBuffer,
@@ -458,7 +462,7 @@ PVRDRICreateImageFromDmaBufs3(__DRIscreen *psDRIScreen,
                               uint32_t uFlags, unsigned int *puError,
                               void *pvLoaderPrivate)
 {
-   PVRDRIScreen *psPVRScreen = psDRIScreen->driverPrivate;
+   PVRDRIScreen *psPVRScreen = dri_screen(psDRIScreen)->driverPrivate;
 
    return DRISUPCreateImageFromDMABufs3(psPVRScreen->psDRISUPScreen,
                                         iWidth, iHeight, iFourCC, uModifier,
@@ -478,7 +482,7 @@ PVRDRICreateImageWithModifiers2(__DRIscreen *psDRIScreen,
                                 unsigned int uUse,
                                 void *pvLoaderPrivate)
 {
-   PVRDRIScreen *psPVRScreen = psDRIScreen->driverPrivate;
+   PVRDRIScreen *psPVRScreen = dri_screen(psDRIScreen)->driverPrivate;
    int iFourCC = PVRDRIFormatToFourCC(iFormat);
 
    return DRISUPCreateImageWithModifiers2(psPVRScreen->psDRISUPScreen,
@@ -493,7 +497,7 @@ PVRDRICreateImageFromFds2(__DRIscreen *psDRIScreen, int iWidth, int iHeight,
                           uint32_t uFlags, int *piStrides, int *piOffsets,
                           void *pvLoaderPrivate)
 {
-   PVRDRIScreen *psPVRScreen = psDRIScreen->driverPrivate;
+   PVRDRIScreen *psPVRScreen = dri_screen(psDRIScreen)->driverPrivate;
 
    return DRISUPCreateImageFromFDs2(psPVRScreen->psDRISUPScreen,
                                     iWidth, iHeight, iFourCC, piFDs, iNumFDs,
@@ -513,7 +517,7 @@ PVRDRICreateImageFromBuffer(__DRIcontext *psDRIContext, int iTarget,
                             void *pvBuffer, unsigned int *puError,
                             void *pvLoaderPrivate)
 {
-   PVRDRIContext *psPVRContext = psDRIContext->driverPrivate;
+   PVRDRIContext *psPVRContext = dri_context(psDRIContext)->driverPrivate;
 
    return DRISUPCreateImageFromBuffer(psPVRContext->psDRISUPContext, iTarget,
                                       pvBuffer, puError, pvLoaderPrivate);
@@ -568,13 +572,14 @@ static int
 PVRDRIQueryRendererInteger(__DRIscreen *psDRIScreen, int iAttribute,
                            unsigned int *puValue)
 {
-   PVRDRIScreen *psPVRScreen = psDRIScreen->driverPrivate;
+   PVRDRIScreen *psPVRScreen = dri_screen(psDRIScreen)->driverPrivate;
    int res;
 
    res = DRISUPQueryRendererInteger(psPVRScreen->psDRISUPScreen,
                                     iAttribute, puValue);
    if (res == -1)
-      return driQueryRendererIntegerCommon(psDRIScreen, iAttribute, puValue);
+      return dri2_query_renderer_integer_common(psDRIScreen, iAttribute,
+                                                puValue);
 
    return res;
 }
@@ -583,7 +588,7 @@ static int
 PVRDRIQueryRendererString(__DRIscreen *psDRIScreen, int iAttribute,
                           const char **ppszValue)
 {
-   PVRDRIScreen *psPVRScreen = psDRIScreen->driverPrivate;
+   PVRDRIScreen *psPVRScreen = dri_screen(psDRIScreen)->driverPrivate;
 
    return DRISUPQueryRendererString(psPVRScreen->psDRISUPScreen, iAttribute,
                                     ppszValue);
@@ -602,7 +607,7 @@ static const __DRI2rendererQueryExtension pvrDRIRendererQueryExtension = {
 static void *
 PVRDRICreateFenceEXT(__DRIcontext *psDRIContext)
 {
-   PVRDRIContext *psPVRContext = psDRIContext->driverPrivate;
+   PVRDRIContext *psPVRContext = dri_context(psDRIContext)->driverPrivate;
 
    return DRISUPCreateFence(psPVRContext->psDRISUPContext);
 }
@@ -610,7 +615,7 @@ PVRDRICreateFenceEXT(__DRIcontext *psDRIContext)
 static void
 PVRDRIDestroyFenceEXT(__DRIscreen *psDRIScreen, void *pvFence)
 {
-   PVRDRIScreen *psPVRScreen = psDRIScreen->driverPrivate;
+   PVRDRIScreen *psPVRScreen = dri_screen(psDRIScreen)->driverPrivate;
 
    return DRISUPDestroyFence(psPVRScreen->psDRISUPScreen, pvFence);
 }
@@ -622,7 +627,7 @@ PVRDRIClientWaitSyncEXT(__DRIcontext *psDRIContext, void *pvFence,
    struct DRISUPContext *psDRISUPContext;
 
    if (psDRIContext) {
-      PVRDRIContext *psPVRContext = psDRIContext->driverPrivate;
+      PVRDRIContext *psPVRContext = dri_context(psDRIContext)->driverPrivate;
 
       psDRISUPContext = psPVRContext->psDRISUPContext;
    } else {
@@ -636,7 +641,7 @@ static void
 PVRDRIServerWaitSyncEXT(__DRIcontext *psDRIContext, void *pvFence,
                         unsigned int uFlags)
 {
-   PVRDRIContext *psPVRContext = psDRIContext->driverPrivate;
+   PVRDRIContext *psPVRContext = dri_context(psDRIContext)->driverPrivate;
 
    return DRISUPServerWaitSync(psPVRContext->psDRISUPContext, pvFence, uFlags);
 }
@@ -644,7 +649,7 @@ PVRDRIServerWaitSyncEXT(__DRIcontext *psDRIContext, void *pvFence,
 static unsigned int
 PVRDRIGetFenceCapabilitiesEXT(__DRIscreen *psDRIScreen)
 {
-   PVRDRIScreen *psPVRScreen = psDRIScreen->driverPrivate;
+   PVRDRIScreen *psPVRScreen = dri_screen(psDRIScreen)->driverPrivate;
 
    return DRISUPGetFenceCapabilities(psPVRScreen->psDRISUPScreen);
 }
@@ -652,7 +657,7 @@ PVRDRIGetFenceCapabilitiesEXT(__DRIscreen *psDRIScreen)
 static void *
 PVRDRICreateFenceFdEXT(__DRIcontext *psDRIContext, int iFD)
 {
-   PVRDRIContext *psPVRContext = psDRIContext->driverPrivate;
+   PVRDRIContext *psPVRContext = dri_context(psDRIContext)->driverPrivate;
 
    return DRISUPCreateFenceFD(psPVRContext->psDRISUPContext, iFD);
 }
@@ -660,7 +665,7 @@ PVRDRICreateFenceFdEXT(__DRIcontext *psDRIContext, int iFD)
 static int
 PVRDRIGetFenceFdEXT(__DRIscreen *psDRIScreen, void *pvFence)
 {
-   PVRDRIScreen *psPVRScreen = psDRIScreen->driverPrivate;
+   PVRDRIScreen *psPVRScreen = dri_screen(psDRIScreen)->driverPrivate;
 
    return DRISUPGetFenceFD(psPVRScreen->psDRISUPScreen, pvFence);
 }
@@ -668,7 +673,7 @@ PVRDRIGetFenceFdEXT(__DRIscreen *psDRIScreen, void *pvFence)
 static void *
 PVRDRIGetFenceFromClEventEXT(__DRIscreen *psDRIScreen, intptr_t iClEvent)
 {
-   PVRDRIScreen *psPVRScreen = psDRIScreen->driverPrivate;
+   PVRDRIScreen *psPVRScreen = dri_screen(psDRIScreen)->driverPrivate;
 
    return DRISUPGetFenceFromCLEvent(psPVRScreen->psDRISUPScreen, iClEvent);
 }
@@ -692,7 +697,7 @@ static void
 PVRDRISetDamageRegion(__DRIdrawable *psDRIDrawable,
                       unsigned int uNRects, int *piRects)
 {
-   PVRDRIDrawable *psPVRDrawable = psDRIDrawable->driverPrivate;
+   PVRDRIDrawable *psPVRDrawable = dri_drawable(psDRIDrawable)->driverPrivate;
 
    DRISUPSetDamageRegion(psPVRDrawable->psDRISUPDrawable, uNRects, piRects);
 }
@@ -753,6 +758,8 @@ PVRDRIAdjustExtensions(unsigned int uVersion, unsigned int uMinVersion)
    /* __DRI2fenceExtension adjustment */
    switch (uVersion) {
    default:
+   case 7:
+   case 6:
    case 5:
    case 4:
       /* Is the KHR_cl_event2 EGL extension supported? */
@@ -773,6 +780,8 @@ PVRDRIAdjustExtensions(unsigned int uVersion, unsigned int uMinVersion)
    /* __DRIimageExtension adjustment */
    switch (uVersion) {
    default:
+   case 7:
+   case 6:
    case 5:
       if (!DRISUPHaveSetInFenceFd())
          pvrDRIImage.setInFenceFd = NULL;

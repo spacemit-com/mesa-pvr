@@ -35,13 +35,15 @@
 
 #include "util/u_inlines.h"
 #include "pipe/p_screen.h"
-#include "pipe/p_format.h"
+#include "util/format/u_formats.h"
 #include "pipe-loader/pipe_loader.h"
 #include "frontend/drm_driver.h"
 
 #include "util/u_debug.h"
 #include "util/u_driconf.h"
 #include "util/format/u_format_s3tc.h"
+
+#include "state_tracker/st_context.h"
 
 #define MSAA_VISUAL_MAX_SAMPLES 32
 
@@ -68,16 +70,16 @@ dri_init_options(struct dri_screen *screen)
 static unsigned
 dri_loader_get_cap(struct dri_screen *screen, enum dri_loader_cap cap)
 {
-   const __DRIdri2LoaderExtension *dri2_loader = screen->sPriv->dri2.loader;
-   const __DRIimageLoaderExtension *image_loader = screen->sPriv->image.loader;
+   const __DRIdri2LoaderExtension *dri2_loader = screen->dri2.loader;
+   const __DRIimageLoaderExtension *image_loader = screen->image.loader;
 
    if (dri2_loader && dri2_loader->base.version >= 4 &&
        dri2_loader->getCapability)
-      return dri2_loader->getCapability(screen->sPriv->loaderPrivate, cap);
+      return dri2_loader->getCapability(screen->loaderPrivate, cap);
 
    if (image_loader && image_loader->base.version >= 2 &&
        image_loader->getCapability)
-      return image_loader->getCapability(screen->sPriv->loaderPrivate, cap);
+      return image_loader->getCapability(screen->loaderPrivate, cap);
 
    return 0;
 }
@@ -121,13 +123,7 @@ dri_loader_get_cap(struct dri_screen *screen, enum dri_loader_cap cap)
  * \param stencil_bits  Array of stencil buffer sizes to be exposed.
  * \param num_depth_stencil_bits  Number of entries in both \c depth_bits and
  *                      \c stencil_bits.
- * \param db_modes      Array of buffer swap modes.  If an element has a
- *                      value of \c __DRI_ATTRIB_SWAP_NONE, then it
- *                      represents a single-buffered mode.  Other valid
- *                      values are \c __DRI_ATTRIB_SWAP_EXCHANGE,
- *                      \c __DRI_ATTRIB_SWAP_COPY, and \c __DRI_ATTRIB_SWAP_UNDEFINED.
- *                      They represent the respective GLX values as in
- *                      the GLX_OML_swap_method extension spec.
+ * \param db_modes      Array of double buffer modes.
  * \param num_db_modes  Number of entries in \c db_modes.
  * \param msaa_samples  Array of msaa sample count. 0 represents a visual
  *                      without a multisample buffer.
@@ -162,7 +158,7 @@ __DRIconfig **
 driCreateConfigs(mesa_format format,
                  const uint8_t * depth_bits, const uint8_t * stencil_bits,
                  unsigned num_depth_stencil_bits,
-                 const GLenum * db_modes, unsigned num_db_modes,
+                 const bool *db_modes, unsigned num_db_modes,
                  const uint8_t * msaa_samples, unsigned num_msaa_modes,
                  GLboolean enable_accum, GLboolean color_depth_match,
                  GLint yuv_depth_range, GLint yuv_csc_standard)
@@ -204,6 +200,18 @@ driCreateConfigs(mesa_format format,
       /* MESA_FORMAT_RGBA_FLOAT16 */
       {{ 0, 0, 0, 0},
        { 0, 16, 32, 48 }},
+      /* MESA_FORMAT_B5G5R5A1_UNORM */
+      {{ 0x00007C00, 0x000003E0, 0x0000001F, 0x00008000 },
+       { 10, 5, 0, 15 }},
+      /* MESA_FORMAT_R5G5B5A1_UNORM */
+      {{ 0x0000001F, 0x000003E0, 0x00007C00, 0x00008000 },
+       { 0, 5, 10, 15 }},
+      /* MESA_FORMAT_B4G4R4A4_UNORM */
+      {{ 0x00000F00, 0x000000F0, 0x0000000F, 0x0000F000 },
+       { 8, 4, 0, 12 }},
+      /* MESA_FORMAT_R4G4B4A4_UNORM */
+      {{ 0x0000000F, 0x000000F0, 0x00000F00, 0x0000F000 },
+       { 0, 4, 8, 12 }},
       /* Mesa YUV formats */
       {{ 0, 0, 0, 0 },
        { -1, -1, -1, -1}},
@@ -277,9 +285,25 @@ driCreateConfigs(mesa_format format,
       masks = format_table[8].masks;
       shifts = format_table[8].shifts;
       break;
-   case MESA_FORMAT_YCBCR:
+   case MESA_FORMAT_B5G5R5A1_UNORM:
       masks = format_table[11].masks;
       shifts = format_table[11].shifts;
+      break;
+   case MESA_FORMAT_R5G5B5A1_UNORM:
+      masks = format_table[12].masks;
+      shifts = format_table[12].shifts;
+      break;
+   case MESA_FORMAT_B4G4R4A4_UNORM:
+      masks = format_table[13].masks;
+      shifts = format_table[13].shifts;
+      break;
+   case MESA_FORMAT_R4G4B4A4_UNORM:
+      masks = format_table[14].masks;
+      shifts = format_table[14].shifts;
+      break;
+   case MESA_FORMAT_YCBCR:
+      masks = format_table[15].masks;
+      shifts = format_table[15].shifts;
       is_yuv = true; /* FIXME: This should come from formats_info.py */
       yuv_order = __DRI_ATTRIB_YUV_ORDER_YUYV_BIT;
       yuv_num_planes = 1;
@@ -287,8 +311,8 @@ driCreateConfigs(mesa_format format,
       yuv_plane_bpp = __DRI_ATTRIB_YUV_PLANE_BPP_8_BIT;
       break;
    case MESA_FORMAT_YUV420_2PLANE:
-      masks = format_table[11].masks;
-      shifts = format_table[11].shifts;
+      masks = format_table[15].masks;
+      shifts = format_table[15].shifts;
       is_yuv = true; /* FIXME: This should come from formats_info.py */
       yuv_order = __DRI_ATTRIB_YUV_ORDER_YUV_BIT;
       yuv_num_planes = 2;
@@ -296,8 +320,8 @@ driCreateConfigs(mesa_format format,
       yuv_plane_bpp = __DRI_ATTRIB_YUV_PLANE_BPP_8_BIT;
       break;
    case MESA_FORMAT_YVU420_2PLANE:
-      masks = format_table[11].masks;
-      shifts = format_table[11].shifts;
+      masks = format_table[15].masks;
+      shifts = format_table[15].shifts;
       is_yuv = true; /* FIXME: This should come from formats_info.py */
       yuv_order = __DRI_ATTRIB_YUV_ORDER_YVU_BIT;
       yuv_num_planes = 2;
@@ -305,8 +329,8 @@ driCreateConfigs(mesa_format format,
       yuv_plane_bpp = __DRI_ATTRIB_YUV_PLANE_BPP_8_BIT;
       break;
    case MESA_FORMAT_YUV420_3PLANE:
-      masks = format_table[11].masks;
-      shifts = format_table[11].shifts;
+      masks = format_table[15].masks;
+      shifts = format_table[15].shifts;
       is_yuv = true; /* FIXME: This should come from formats_info.py */
       yuv_order = __DRI_ATTRIB_YUV_ORDER_YUV_BIT;
       yuv_num_planes = 3;
@@ -314,8 +338,8 @@ driCreateConfigs(mesa_format format,
       yuv_plane_bpp = __DRI_ATTRIB_YUV_PLANE_BPP_8_BIT;
       break;
    case MESA_FORMAT_YVU420_3PLANE:
-      masks = format_table[11].masks;
-      shifts = format_table[11].shifts;
+      masks = format_table[15].masks;
+      shifts = format_table[15].shifts;
       is_yuv = true; /* FIXME: This should come from formats_info.py */
       yuv_order = __DRI_ATTRIB_YUV_ORDER_YVU_BIT;
       yuv_num_planes = 3;
@@ -323,8 +347,8 @@ driCreateConfigs(mesa_format format,
       yuv_plane_bpp = __DRI_ATTRIB_YUV_PLANE_BPP_8_BIT;
       break;
    case MESA_FORMAT_YCBCR_REV:
-      masks = format_table[11].masks;
-      shifts = format_table[11].shifts;
+      masks = format_table[15].masks;
+      shifts = format_table[15].shifts;
       is_yuv = true; /* FIXME: This should come from formats_info.py */
       yuv_order = __DRI_ATTRIB_YUV_ORDER_UYVY_BIT;
       yuv_num_planes = 1;
@@ -332,8 +356,8 @@ driCreateConfigs(mesa_format format,
       yuv_plane_bpp = __DRI_ATTRIB_YUV_PLANE_BPP_8_BIT;
       break;
    case MESA_FORMAT_VYUY:
-      masks = format_table[11].masks;
-      shifts = format_table[11].shifts;
+      masks = format_table[15].masks;
+      shifts = format_table[15].shifts;
       is_yuv = true; /* FIXME: This should come from formats_info.py */
       yuv_order = __DRI_ATTRIB_YUV_ORDER_VYUY_BIT;
       yuv_num_planes = 1;
@@ -341,8 +365,8 @@ driCreateConfigs(mesa_format format,
       yuv_plane_bpp = __DRI_ATTRIB_YUV_PLANE_BPP_8_BIT;
       break;
    case MESA_FORMAT_YVYU:
-      masks = format_table[11].masks;
-      shifts = format_table[11].shifts;
+      masks = format_table[15].masks;
+      shifts = format_table[15].shifts;
       is_yuv = true; /* FIXME: This should come from formats_info.py */
       yuv_order = __DRI_ATTRIB_YUV_ORDER_YVYU_BIT;
       yuv_num_planes = 1;
@@ -421,14 +445,7 @@ driCreateConfigs(mesa_format format,
 
                     modes->rgbMode = !is_yuv;
 
-                    if (db_modes[i] == __DRI_ATTRIB_SWAP_NONE) {
-                            modes->doubleBufferMode = GL_FALSE;
-                        modes->swapMethod = __DRI_ATTRIB_SWAP_UNDEFINED;
-                    }
-                    else {
-                            modes->doubleBufferMode = GL_TRUE;
-                            modes->swapMethod = db_modes[i];
-                    }
+                    modes->doubleBufferMode = db_modes[i];
 
                     modes->samples = msaa_samples[h];
 
@@ -524,23 +541,11 @@ dri_fill_in_modes(struct dri_screen *screen)
 
       /* Required by Android, for HAL_PIXEL_FORMAT_RGBX_8888. */
       MESA_FORMAT_R8G8B8X8_SRGB,
-   };
-   static const enum pipe_format pipe_formats[] = {
-      PIPE_FORMAT_B10G10R10A2_UNORM,
-      PIPE_FORMAT_B10G10R10X2_UNORM,
-      PIPE_FORMAT_R10G10B10A2_UNORM,
-      PIPE_FORMAT_R10G10B10X2_UNORM,
-      PIPE_FORMAT_BGRA8888_UNORM,
-      PIPE_FORMAT_BGRX8888_UNORM,
-      PIPE_FORMAT_BGRA8888_SRGB,
-      PIPE_FORMAT_BGRX8888_SRGB,
-      PIPE_FORMAT_B5G6R5_UNORM,
-      PIPE_FORMAT_R16G16B16A16_FLOAT,
-      PIPE_FORMAT_R16G16B16X16_FLOAT,
-      PIPE_FORMAT_RGBA8888_UNORM,
-      PIPE_FORMAT_RGBX8888_UNORM,
-      PIPE_FORMAT_RGBA8888_SRGB,
-      PIPE_FORMAT_RGBX8888_SRGB,
+
+      MESA_FORMAT_B5G5R5A1_UNORM,
+      MESA_FORMAT_R5G5B5A1_UNORM,
+      MESA_FORMAT_B4G4R4A4_UNORM,
+      MESA_FORMAT_R4G4B4A4_UNORM,
    };
    __DRIconfig **configs = NULL;
    uint8_t depth_bits_array[5];
@@ -554,10 +559,7 @@ dri_fill_in_modes(struct dri_screen *screen)
    bool allow_rgb10;
    bool allow_fp16;
 
-   static const GLenum back_buffer_modes[] = {
-      __DRI_ATTRIB_SWAP_NONE, __DRI_ATTRIB_SWAP_UNDEFINED,
-      __DRI_ATTRIB_SWAP_COPY
-   };
+   static const bool db_modes[] = { false, true };
 
    if (driQueryOptionb(&screen->dev->option_cache, "always_have_depth_buffer")) {
       /* all visuals will have a depth buffer */
@@ -614,35 +616,36 @@ dri_fill_in_modes(struct dri_screen *screen)
    mixed_color_depth =
       p_screen->get_param(p_screen, PIPE_CAP_MIXED_COLOR_DEPTH_BITS);
 
-   assert(ARRAY_SIZE(mesa_formats) == ARRAY_SIZE(pipe_formats));
-
    /* Add configs. */
-   for (unsigned format = 0; format < ARRAY_SIZE(mesa_formats); format++) {
+   for (unsigned f = 0; f < ARRAY_SIZE(mesa_formats); f++) {
+      mesa_format format = mesa_formats[f];
       __DRIconfig **new_configs = NULL;
       unsigned num_msaa_modes = 0; /* includes a single-sample mode */
       uint8_t msaa_modes[MSAA_VISUAL_MAX_SAMPLES];
 
       /* Expose only BGRA ordering if the loader doesn't support RGBA ordering. */
       if (!allow_rgba_ordering &&
-          (mesa_formats[format] == MESA_FORMAT_R8G8B8A8_UNORM ||
-           mesa_formats[format] == MESA_FORMAT_R8G8B8X8_UNORM ||
-           mesa_formats[format] == MESA_FORMAT_R8G8B8A8_SRGB  ||
-           mesa_formats[format] == MESA_FORMAT_R8G8B8X8_SRGB))
+          (format == MESA_FORMAT_R8G8B8A8_UNORM ||
+           format == MESA_FORMAT_R8G8B8X8_UNORM ||
+           format == MESA_FORMAT_R8G8B8A8_SRGB  ||
+           format == MESA_FORMAT_R8G8B8X8_SRGB  ||
+           format == MESA_FORMAT_R5G5B5A1_UNORM ||
+           format == MESA_FORMAT_R4G4B4A4_UNORM))
          continue;
 
       if (!allow_rgb10 &&
-          (mesa_formats[format] == MESA_FORMAT_B10G10R10A2_UNORM ||
-           mesa_formats[format] == MESA_FORMAT_B10G10R10X2_UNORM ||
-           mesa_formats[format] == MESA_FORMAT_R10G10B10A2_UNORM ||
-           mesa_formats[format] == MESA_FORMAT_R10G10B10X2_UNORM))
+          (format == MESA_FORMAT_B10G10R10A2_UNORM ||
+           format == MESA_FORMAT_B10G10R10X2_UNORM ||
+           format == MESA_FORMAT_R10G10B10A2_UNORM ||
+           format == MESA_FORMAT_R10G10B10X2_UNORM))
          continue;
 
       if (!allow_fp16 &&
-          (mesa_formats[format] == MESA_FORMAT_RGBA_FLOAT16 ||
-           mesa_formats[format] == MESA_FORMAT_RGBX_FLOAT16))
+          (format == MESA_FORMAT_RGBA_FLOAT16 ||
+           format == MESA_FORMAT_RGBX_FLOAT16))
          continue;
 
-      if (!p_screen->is_format_supported(p_screen, pipe_formats[format],
+      if (!p_screen->is_format_supported(p_screen, format,
                                          PIPE_TEXTURE_2D, 0, 0,
                                          PIPE_BIND_RENDER_TARGET |
                                          PIPE_BIND_DISPLAY_TARGET))
@@ -651,7 +654,7 @@ dri_fill_in_modes(struct dri_screen *screen)
       for (i = 1; i <= MSAA_VISUAL_MAX_SAMPLES; i++) {
          int samples = i > 1 ? i : 0;
 
-         if (p_screen->is_format_supported(p_screen, pipe_formats[format],
+         if (p_screen->is_format_supported(p_screen, format,
                                            PIPE_TEXTURE_2D, samples, samples,
                                            PIPE_BIND_RENDER_TARGET)) {
             msaa_modes[num_msaa_modes++] = samples;
@@ -660,10 +663,10 @@ dri_fill_in_modes(struct dri_screen *screen)
 
       if (num_msaa_modes) {
          /* Single-sample configs with an accumulation buffer. */
-         new_configs = driCreateConfigs(mesa_formats[format],
+         new_configs = driCreateConfigs(format,
                                         depth_bits_array, stencil_bits_array,
-                                        depth_buffer_factor, back_buffer_modes,
-                                        ARRAY_SIZE(back_buffer_modes),
+                                        depth_buffer_factor,
+                                        db_modes, ARRAY_SIZE(db_modes),
                                         msaa_modes, 1,
                                         GL_TRUE, !mixed_color_depth,
                                         __DRI_ATTRIB_YUV_DEPTH_RANGE_NONE,
@@ -672,10 +675,10 @@ dri_fill_in_modes(struct dri_screen *screen)
 
          /* Multi-sample configs without an accumulation buffer. */
          if (num_msaa_modes > 1) {
-            new_configs = driCreateConfigs(mesa_formats[format],
+            new_configs = driCreateConfigs(format,
                                            depth_bits_array, stencil_bits_array,
-                                           depth_buffer_factor, back_buffer_modes,
-                                           ARRAY_SIZE(back_buffer_modes),
+                                           depth_buffer_factor,
+                                           db_modes, ARRAY_SIZE(db_modes),
                                            msaa_modes+1, num_msaa_modes-1,
                                            GL_FALSE, !mixed_color_depth,
                                            __DRI_ATTRIB_YUV_DEPTH_RANGE_NONE,
@@ -686,7 +689,7 @@ dri_fill_in_modes(struct dri_screen *screen)
    }
 
    if (configs == NULL) {
-      debug_printf("%s: driCreateConfigs failed\n", __FUNCTION__);
+      debug_printf("%s: driCreateConfigs failed\n", __func__);
       return NULL;
    }
 
@@ -767,6 +770,38 @@ dri_fill_st_visual(struct st_visual *stvis,
       stvis->color_format = PIPE_FORMAT_B5G6R5_UNORM;
       break;
 
+   case 0x00007C00:
+      assert(!mode->sRGBCapable);
+      if (mode->alphaMask)
+         stvis->color_format = PIPE_FORMAT_B5G5R5A1_UNORM;
+      else
+         stvis->color_format = PIPE_FORMAT_B5G5R5X1_UNORM;
+      break;
+
+   case 0x0000001F:
+      assert(!mode->sRGBCapable);
+      if (mode->alphaMask)
+         stvis->color_format = PIPE_FORMAT_R5G5B5A1_UNORM;
+      else
+         stvis->color_format = PIPE_FORMAT_R5G5B5X1_UNORM;
+      break;
+
+   case 0x00000F00:
+      assert(!mode->sRGBCapable);
+      if (mode->alphaMask)
+         stvis->color_format = PIPE_FORMAT_B4G4R4A4_UNORM;
+      else
+         stvis->color_format = PIPE_FORMAT_B4G4R4X4_UNORM;
+      break;
+
+   case 0x0000000F:
+      assert(!mode->sRGBCapable);
+      if (mode->alphaMask)
+         stvis->color_format = PIPE_FORMAT_R4G4B4A4_UNORM;
+      else
+         stvis->color_format = PIPE_FORMAT_R4G4B4X4_UNORM;
+      break;
+
    default:
       assert(!"unsupported visual: invalid red mask");
       return;
@@ -822,11 +857,11 @@ dri_fill_st_visual(struct st_visual *stvis,
 }
 
 static bool
-dri_get_egl_image(struct st_manager *smapi,
+dri_get_egl_image(struct pipe_frontend_screen *fscreen,
                   void *egl_image,
                   struct st_egl_image *stimg)
 {
-   struct dri_screen *screen = (struct dri_screen *)smapi;
+   struct dri_screen *screen = (struct dri_screen *)fscreen;
    __DRIimage *img = NULL;
    const struct dri2_format_mapping *map;
 
@@ -837,7 +872,7 @@ dri_get_egl_image(struct st_manager *smapi,
    }
 
    if (!img)
-      return FALSE;
+      return false;
 
    stimg->texture = NULL;
    pipe_resource_reference(&stimg->texture, img->texture);
@@ -860,54 +895,53 @@ dri_get_egl_image(struct st_manager *smapi,
    stimg->yuv_color_space = img->yuv_color_space;
    stimg->yuv_range = img->sample_range;
 
-   return TRUE;
+   return true;
 }
 
 static bool
-dri_validate_egl_image(struct st_manager *smapi,
+dri_validate_egl_image(struct pipe_frontend_screen *fscreen,
                        void *egl_image)
 {
-   struct dri_screen *screen = (struct dri_screen *)smapi;
+   struct dri_screen *screen = (struct dri_screen *)fscreen;
 
    return screen->validate_egl_image(screen, egl_image);
 }
 
 static int
-dri_get_param(struct st_manager *smapi,
+dri_get_param(struct pipe_frontend_screen *fscreen,
               enum st_manager_param param)
 {
    return 0;
 }
 
 void
-dri_destroy_screen_helper(struct dri_screen * screen)
+dri_release_screen(struct dri_screen * screen)
 {
-   if (screen->base.destroy)
-      screen->base.destroy(&screen->base);
+   st_screen_destroy(&screen->base);
 
-   if (screen->base.screen)
+   if (screen->base.screen) {
       screen->base.screen->destroy(screen->base.screen);
+      screen->base.screen = NULL;
+   }
+
+   if (screen->dev) {
+      pipe_loader_release(&screen->dev, 1);
+      screen->dev = NULL;
+   }
 
    mtx_destroy(&screen->opencl_func_mutex);
 }
 
 void
-dri_destroy_screen(__DRIscreen * sPriv)
+dri_destroy_screen(struct dri_screen *screen)
 {
-   struct dri_screen *screen = dri_screen(sPriv);
-
-   dri_destroy_screen_helper(screen);
-
-   pipe_loader_release(&screen->dev, 1);
+   dri_release_screen(screen);
 
    free(screen->options.force_gl_vendor);
    free(screen->options.force_gl_renderer);
    free(screen->options.mesa_extension_override);
 
-   /* The caller in dri_util preserves the fd ownership */
-   free(screen);
-   sPriv->driverPrivate = NULL;
-   sPriv->extensions = NULL;
+   /* The remaining cleanup been moved into driDestroyScreen */
 }
 
 static void
@@ -922,23 +956,23 @@ dri_postprocessing_init(struct dri_screen *screen)
 }
 
 static void
-dri_set_background_context(struct st_context_iface *st,
+dri_set_background_context(struct st_context *st,
                            struct util_queue_monitoring *queue_info)
 {
-   struct dri_context *ctx = (struct dri_context *)st->st_manager_private;
+   struct dri_context *ctx = (struct dri_context *)st->frontend_context;
    const __DRIbackgroundCallableExtension *backgroundCallable =
-      ctx->sPriv->dri2.backgroundCallable;
+      ctx->screen->dri2.backgroundCallable;
 
    if (backgroundCallable)
-      backgroundCallable->setBackgroundContext(ctx->cPriv->loaderPrivate);
+      backgroundCallable->setBackgroundContext(ctx->loaderPrivate);
 
    if (ctx->hud)
       hud_add_queue_for_monitoring(ctx->hud, queue_info);
 }
 
 const __DRIconfig **
-dri_init_screen_helper(struct dri_screen *screen,
-                       struct pipe_screen *pscreen)
+dri_init_screen(struct dri_screen *screen,
+                struct pipe_screen *pscreen)
 {
    screen->base.screen = pscreen;
    screen->base.get_egl_image = dri_get_egl_image;
@@ -957,10 +991,10 @@ dri_init_screen_helper(struct dri_screen *screen,
 
    st_api_query_versions(&screen->base,
                          &screen->options,
-                         &screen->sPriv->max_gl_core_version,
-                         &screen->sPriv->max_gl_compat_version,
-                         &screen->sPriv->max_gl_es1_version,
-                         &screen->sPriv->max_gl_es2_version);
+                         &screen->max_gl_core_version,
+                         &screen->max_gl_compat_version,
+                         &screen->max_gl_es1_version,
+                         &screen->max_gl_es2_version);
 
    return dri_fill_in_modes(screen);
 }

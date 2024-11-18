@@ -72,7 +72,7 @@ namespace {
       /* Register part of the GRF. */
       EU_DEPENDENCY_ID_GRF0 = 0,
       /* Register part of the MRF.  Only used on Gfx4-6. */
-      EU_DEPENDENCY_ID_MRF0 = EU_DEPENDENCY_ID_GRF0 + BRW_MAX_GRF,
+      EU_DEPENDENCY_ID_MRF0 = EU_DEPENDENCY_ID_GRF0 + XE2_MAX_GRF,
       /* Address register part of the ARF. */
       EU_DEPENDENCY_ID_ADDR0 = EU_DEPENDENCY_ID_MRF0 + 24,
       /* Accumulator register part of the ARF. */
@@ -148,6 +148,8 @@ namespace {
              !brw_reg_type_is_floating_point(tx) && type_sz(tx) == 4 &&
              type_sz(inst->src[0].type) == type_sz(inst->src[1].type))
             tx = brw_int_type(8, tx == BRW_REGISTER_TYPE_D);
+
+         rcount = inst->opcode == BRW_OPCODE_DPAS ? inst->rcount : 0;
       }
 
       instruction_info(const struct brw_isa_info *isa,
@@ -155,7 +157,7 @@ namespace {
          isa(isa), devinfo(isa->devinfo), op(inst->opcode),
          td(inst->dst.type), sd(DIV_ROUND_UP(inst->size_written, REG_SIZE)),
          tx(get_exec_type(inst)), sx(0), ss(0), sc(0),
-         desc(inst->desc), sfid(inst->sfid)
+         desc(inst->desc), sfid(inst->sfid), rcount(0)
       {
          /* Compute the maximum source size. */
          for (unsigned i = 0; i < ARRAY_SIZE(inst->src); i++)
@@ -195,6 +197,8 @@ namespace {
       uint32_t desc;
       /** Send message shared function ID. */
       uint8_t sfid;
+      /** Repeat count for DPAS instructions. */
+      uint8_t rcount;
    };
 
    /**
@@ -504,6 +508,32 @@ namespace {
                                   0, 10, 6 /* XXX */, 14 /* XXX */, 0, 0);
          else
             abort();
+
+      case BRW_OPCODE_DPAS: {
+         unsigned ld;
+
+         switch (info.rcount) {
+         case 1:
+            ld = 21;
+            break;
+         case 2:
+            ld = 22;
+            break;
+         case 8:
+         default:
+            ld = 32;
+            break;
+         }
+
+         /* DPAS cannot write the accumulator or the flags, so pass UINT_MAX
+          * for la and lf.
+          */
+         if (devinfo->verx10 >= 125)
+            return calculate_desc(info, EU_UNIT_FPU, 0, 2, 1, 0, 2,
+                                  0, ld, UINT_MAX, UINT_MAX, 0, 0);
+         else
+            abort();
+      }
 
       case SHADER_OPCODE_RCP:
       case SHADER_OPCODE_RSQ:
@@ -1001,7 +1031,6 @@ namespace {
             abort();
 
       case FS_OPCODE_UNIFORM_PULL_CONSTANT_LOAD:
-      case FS_OPCODE_UNIFORM_PULL_CONSTANT_LOAD_GFX7:
          return calculate_desc(info, EU_UNIT_DP_CC, 2, 0, 0, 0, 16 /* XXX */,
                                10 /* XXX */, 100 /* XXX */, 0, 0, 0, 0);
 
@@ -1036,6 +1065,14 @@ namespace {
 
       case SHADER_OPCODE_SEND:
          switch (info.sfid) {
+         case GFX6_SFID_DATAPORT_CONSTANT_CACHE:
+            if (devinfo->ver >= 7) {
+               /* See FS_OPCODE_UNIFORM_PULL_CONSTANT_LOAD */
+               return calculate_desc(info, EU_UNIT_DP_CC, 2, 0, 0, 0, 16 /* XXX */,
+                                     10 /* XXX */, 100 /* XXX */, 0, 0, 0, 0);
+            } else {
+               abort();
+            }
          case GFX6_SFID_DATAPORT_RENDER_CACHE:
             if (devinfo->ver >= 7) {
                switch (brw_dp_desc_msg_type(devinfo, info.desc)) {
@@ -1099,6 +1136,13 @@ namespace {
             } else {
                abort();
             }
+
+         case GFX7_SFID_PIXEL_INTERPOLATOR:
+            if (devinfo->ver >= 7)
+               return calculate_desc(info, EU_UNIT_PI, 2, 0, 0, 14 /* XXX */, 0,
+                                     0, 90 /* XXX */, 0, 0, 0, 0);
+            else
+               abort();
 
          case GFX12_SFID_UGM:
          case GFX12_SFID_TGM:
@@ -1331,7 +1375,7 @@ namespace {
              inst->writes_accumulator_implicitly(devinfo));
       const unsigned offset = (inst->group + i) * type_sz(tx) *
          (devinfo->ver < 7 || brw_reg_type_is_floating_point(tx) ? 1 : 2);
-      return offset / REG_SIZE % 2;
+      return offset / (reg_unit(devinfo) * REG_SIZE) % 2;
    }
 
    /**

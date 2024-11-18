@@ -36,6 +36,7 @@
 
 #include <GL/gl.h> /* dri_interface needs GL types */
 #include "GL/internal/dri_interface.h"
+#include "GL/internal/mesa_interface.h"
 #include "kopper_interface.h"
 
 struct gbm_dri_surface;
@@ -62,7 +63,7 @@ struct gbm_dri_visual {
 struct gbm_dri_device {
    struct gbm_device base;
 
-   int fd;
+   int fd_render_gpu;
 
    void *driver;
    char *driver_name; /* Name of the DRI module, without the _dri suffix */
@@ -73,9 +74,9 @@ struct gbm_dri_device {
    mtx_t mutex;
 
    const __DRIcoreExtension   *core;
-   const __DRIdri2Extension   *dri2;
-   const __DRI2fenceExtension *fence;
+   const __DRImesaCoreExtension   *mesa;
    const __DRIimageExtension  *image;
+   const __DRIimageDriverExtension  *image_driver;
    const __DRIswrastExtension *swrast;
    const __DRIkopperExtension *kopper;
    const __DRI2flushExtension *flush;
@@ -89,15 +90,7 @@ struct gbm_dri_device {
    __DRIimage *(*lookup_image_validated)(void *image, void *data);
    void *lookup_user_data;
 
-   __DRIbuffer *(*get_buffers)(__DRIdrawable * driDrawable,
-                               int *width, int *height,
-                               unsigned int *attachments, int count,
-                               int *out_count, void *data);
    void (*flush_front_buffer)(__DRIdrawable * driDrawable, void *data);
-   __DRIbuffer *(*get_buffers_with_format)(__DRIdrawable * driDrawable,
-			     int *width, int *height,
-			     unsigned int *attachments, int count,
-			     int *out_count, void *data);
    int (*image_get_buffers)(__DRIdrawable *driDrawable,
                             unsigned int format,
                             uint32_t *stamp,
@@ -198,9 +191,9 @@ gbm_dri_bo_unmap_dumb(struct gbm_dri_bo *bo)
 }
 
 static inline int
-gbm_dri_device_get_fd(struct gbm_dri_device *dri)
+gbm_dri_device_get_fd_render_gpu(struct gbm_dri_device *dri)
 {
-   return dri->fd;
+   return dri->fd_render_gpu;
 }
 
 #endif

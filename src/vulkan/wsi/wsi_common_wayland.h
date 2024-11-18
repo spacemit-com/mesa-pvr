@@ -27,9 +27,10 @@
 
 VkBool32
 wsi_wl_get_presentation_support(struct wsi_device *wsi_device,
-				struct wl_display *wl_display);
+                                uint32_t queueFamilyIndex,
+                                struct wl_display *wl_display);
 
 VkResult wsi_create_wl_surface(const VkAllocationCallbacks *pAllocator,
-			       const VkWaylandSurfaceCreateInfoKHR *pCreateInfo,
-			       VkSurfaceKHR *pSurface);
+                               const VkWaylandSurfaceCreateInfoKHR *pCreateInfo,
+                               VkSurfaceKHR *pSurface);
 #endif

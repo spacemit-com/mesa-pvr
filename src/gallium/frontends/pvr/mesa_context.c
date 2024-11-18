@@ -132,7 +132,6 @@ pvrdri_add_mesa_dispatch(struct _glapi_table *psTable, PVRDRIAPIType eAPI,
                          struct DRISUPScreen *psDRISUPScreen,
                          unsigned int uIdx)
 {
-   const char *asFunc[] = { NULL, NULL };
    int iOffset;
    const char *psFunc;
    _glapi_proc pfFunc;
@@ -144,8 +143,7 @@ pvrdri_add_mesa_dispatch(struct _glapi_table *psTable, PVRDRIAPIType eAPI,
    psFunc = DRISUPGetAPIProcName(psDRISUPScreen, eAPI, uIdx);
    assert(psFunc != NULL);
 
-   asFunc[0] = psFunc;
-   iOffset = _glapi_add_dispatch(asFunc, "");
+   iOffset = _glapi_add_dispatch(psFunc);
    if (iOffset == -1) {
       _mesa_warning(NULL, "Couldn't add %s to the Mesa dispatch table",
                     psFunc);

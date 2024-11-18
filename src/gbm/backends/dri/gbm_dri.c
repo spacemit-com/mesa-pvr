@@ -44,6 +44,8 @@
 #include <GL/gl.h> /* dri_interface needs GL types */
 #include <GL/internal/dri_interface.h>
 
+#include "dri/dri_screen.h"
+
 #include "gbm_driint.h"
 
 #include "gbmint.h"
@@ -53,6 +55,7 @@
 #include "util/u_debug.h"
 #include "util/macros.h"
 #include "util/os_file.h"
+#include "util/bitscan.h"
 
 /* For importing wl_buffer */
 #if HAVE_WAYLAND_PLATFORM
@@ -92,22 +95,6 @@ dri_lookup_egl_image_validated(void *image, void *data)
    return dri->lookup_image_validated(image, dri->lookup_user_data);
 }
 
-static __DRIbuffer *
-dri_get_buffers(__DRIdrawable * driDrawable,
-		 int *width, int *height,
-		 unsigned int *attachments, int count,
-		 int *out_count, void *data)
-{
-   struct gbm_dri_surface *surf = data;
-   struct gbm_dri_device *dri = gbm_dri_device(surf->base.gbm);
-
-   if (dri->get_buffers == NULL)
-      return NULL;
-
-   return dri->get_buffers(driDrawable, width, height, attachments,
-                           count, out_count, surf->dri_private);
-}
-
 static void
 dri_flush_front_buffer(__DRIdrawable * driDrawable, void *data)
 {
@@ -116,23 +103,6 @@ dri_flush_front_buffer(__DRIdrawable * driDrawable, void *data)
 
    if (dri->flush_front_buffer != NULL)
       dri->flush_front_buffer(driDrawable, surf->dri_private);
-}
-
-static __DRIbuffer *
-dri_get_buffers_with_format(__DRIdrawable * driDrawable,
-                            int *width, int *height,
-                            unsigned int *attachments, int count,
-                            int *out_count, void *data)
-{
-   struct gbm_dri_surface *surf = data;
-   struct gbm_dri_device *dri = gbm_dri_device(surf->base.gbm);
-
-   if (dri->get_buffers_with_format == NULL)
-      return NULL;
-
-   return
-      dri->get_buffers_with_format(driDrawable, width, height, attachments,
-                                   count, out_count, surf->dri_private);
 }
 
 static unsigned
@@ -253,16 +223,6 @@ static const __DRIimageLookupExtension image_lookup_extension = {
    .lookupEGLImageValidated = dri_lookup_egl_image_validated,
 };
 
-static const __DRIdri2LoaderExtension dri2_loader_extension = {
-   .base = { __DRI_DRI2_LOADER, 6 },
-
-   .getBuffers              = dri_get_buffers,
-   .flushFrontBuffer        = dri_flush_front_buffer,
-   .getBuffersWithFormat    = dri_get_buffers_with_format,
-   .getCapability           = dri_get_capability,
-   .getDisplayFD            = dri_get_display_fd,
-};
-
 static const __DRIimageLoaderExtension image_loader_extension = {
    .base = { __DRI_IMAGE_LOADER, 5 },
 
@@ -290,66 +250,29 @@ static const __DRIkopperLoaderExtension kopper_loader_extension = {
 static const __DRIextension *gbm_dri_screen_extensions[] = {
    &image_lookup_extension.base,
    &use_invalidate.base,
-   &dri2_loader_extension.base,
    &image_loader_extension.base,
    &swrast_loader_extension.base,
    &kopper_loader_extension.base,
    NULL,
 };
 
-struct dri_extension_match {
-   const char *name;
-   int version;
-   int offset;
-   bool optional;
-};
-
 static struct dri_extension_match dri_core_extensions[] = {
    { __DRI2_FLUSH, 1, offsetof(struct gbm_dri_device, flush), false },
-   { __DRI_IMAGE, 1, offsetof(struct gbm_dri_device, image), false },
-   { __DRI2_FENCE, 1, offsetof(struct gbm_dri_device, fence), true },
+   { __DRI_IMAGE, 6, offsetof(struct gbm_dri_device, image), false },
 };
 
 static struct dri_extension_match gbm_dri_device_extensions[] = {
    { __DRI_CORE, 1, offsetof(struct gbm_dri_device, core), false },
-   { __DRI_DRI2, 1, offsetof(struct gbm_dri_device, dri2), false },
+   { __DRI_MESA, 1, offsetof(struct gbm_dri_device, mesa), false },
+   { __DRI_IMAGE_DRIVER, 1, offsetof(struct gbm_dri_device, image_driver), false },
 };
 
 static struct dri_extension_match gbm_swrast_device_extensions[] = {
    { __DRI_CORE, 1, offsetof(struct gbm_dri_device, core), false },
-   { __DRI_SWRAST, 1, offsetof(struct gbm_dri_device, swrast), false },
+   { __DRI_MESA, 1, offsetof(struct gbm_dri_device, mesa), false },
+   { __DRI_SWRAST, 4, offsetof(struct gbm_dri_device, swrast), false },
    { __DRI_KOPPER, 1, offsetof(struct gbm_dri_device, kopper), true },
 };
-
-static bool
-dri_bind_extensions(struct gbm_dri_device *dri,
-                    struct dri_extension_match *matches, size_t num_matches,
-                    const __DRIextension **extensions)
-{
-   bool ret = true;
-   void *field;
-
-   for (size_t i = 0; extensions[i]; i++) {
-      for (size_t j = 0; j < num_matches; j++) {
-         if (strcmp(extensions[i]->name, matches[j].name) == 0 &&
-             extensions[i]->version >= matches[j].version) {
-            field = ((char *) dri + matches[j].offset);
-            *(const __DRIextension **) field = extensions[i];
-         }
-      }
-   }
-
-   for (size_t j = 0; j < num_matches; j++) {
-      field = ((char *) dri + matches[j].offset);
-      if ((*(const __DRIextension **) field == NULL) && !matches[j].optional) {
-         fprintf(stderr, "gbm: did not find extension %s version %d\n",
-                 matches[j].name, matches[j].version);
-         ret = false;
-      }
-   }
-
-   return ret;
-}
 
 static const __DRIextension **
 dri_open_driver(struct gbm_dri_device *dri)
@@ -377,89 +300,48 @@ dri_open_driver(struct gbm_dri_device *dri)
 }
 
 static int
-dri_load_driver(struct gbm_dri_device *dri)
+dri_screen_create_for_driver(struct gbm_dri_device *dri, char *driver_name)
 {
-   const __DRIextension **extensions;
+   bool swrast = driver_name == NULL; /* If it's pure swrast, not just swkms. */
 
-   extensions = dri_open_driver(dri);
+   dri->driver_name = swrast ? strdup("swrast") : driver_name;
+
+   const __DRIextension **extensions = dri_open_driver(dri);
    if (!extensions)
-      return -1;
+      goto fail;
 
-   if (!dri_bind_extensions(dri, gbm_dri_device_extensions,
-                            ARRAY_SIZE(gbm_dri_device_extensions),
-                            extensions)) {
-      dlclose(dri->driver);
-      fprintf(stderr, "failed to bind extensions\n");
-      return -1;
-   }
-
-   dri->driver_extensions = extensions;
-
-   return 0;
-}
-
-static int
-dri_load_driver_swrast(struct gbm_dri_device *dri)
-{
-   const __DRIextension **extensions;
-
-   extensions = dri_open_driver(dri);
-   if (!extensions)
-      return -1;
-
-   if (!dri_bind_extensions(dri, gbm_swrast_device_extensions,
-                            ARRAY_SIZE(gbm_swrast_device_extensions),
-                            extensions)) {
-      dlclose(dri->driver);
-      fprintf(stderr, "failed to bind extensions\n");
-      return -1;
-   }
-
-   dri->driver_extensions = extensions;
-
-   return 0;
-}
-
-static int
-dri_screen_create_dri2(struct gbm_dri_device *dri, char *driver_name)
-{
-   const __DRIextension **extensions;
-   int ret = 0;
-
-   dri->driver_name = driver_name;
-   if (dri->driver_name == NULL)
-      return -1;
-
-   ret = dri_load_driver(dri);
-   if (ret) {
-      fprintf(stderr, "failed to load driver: %s\n", dri->driver_name);
-      return ret;
-   }
-
-   dri->loader_extensions = gbm_dri_screen_extensions;
-
-   if (dri->dri2 == NULL)
-      return -1;
-
-   if (dri->dri2->base.version >= 4) {
-      dri->screen = dri->dri2->createNewScreen2(0, dri->fd,
-                                                dri->loader_extensions,
-                                                dri->driver_extensions,
-                                                &dri->driver_configs, dri);
+   bool bind_ok;
+   if (!swrast) {
+      bind_ok = loader_bind_extensions(dri, gbm_dri_device_extensions,
+                                       ARRAY_SIZE(gbm_dri_device_extensions),
+                                       extensions);
    } else {
-      dri->screen = dri->dri2->createNewScreen(0, dri->fd,
-                                               dri->loader_extensions,
-                                               &dri->driver_configs, dri);
+      bind_ok = loader_bind_extensions(dri, gbm_swrast_device_extensions,
+                                       ARRAY_SIZE(gbm_swrast_device_extensions),
+                                       extensions);
    }
-   if (dri->screen == NULL)
-      return -1;
 
-   extensions = dri->core->getExtensions(dri->screen);
-   if (!dri_bind_extensions(dri, dri_core_extensions,
-                            ARRAY_SIZE(dri_core_extensions),
-                            extensions)) {
-      ret = -1;
-      goto free_screen;
+   if (!bind_ok) {
+      fprintf(stderr, "failed to bind extensions\n");
+      goto close_driver;
+   }
+
+   dri->driver_extensions = extensions;
+   dri->loader_extensions = gbm_dri_screen_extensions;
+   dri->screen = dri->mesa->createNewScreen(0, swrast ? -1 : dri->fd_render_gpu,
+                                            dri->loader_extensions,
+                                            dri->driver_extensions,
+                                            &dri->driver_configs, dri);
+   if (dri->screen == NULL)
+      goto close_driver;
+
+   if (!swrast) {
+      extensions = dri->core->getExtensions(dri->screen);
+      if (!loader_bind_extensions(dri, dri_core_extensions,
+                                  ARRAY_SIZE(dri_core_extensions),
+                                  extensions)) {
+         goto free_screen;
+      }
    }
 
    dri->lookup_image = NULL;
@@ -470,68 +352,24 @@ dri_screen_create_dri2(struct gbm_dri_device *dri, char *driver_name)
 free_screen:
    dri->core->destroyScreen(dri->screen);
 
-   return ret;
-}
+close_driver:
+   dlclose(dri->driver);
 
-static int
-dri_screen_create_swrast(struct gbm_dri_device *dri)
-{
-   int ret;
-
-   dri->driver_name = strdup("swrast");
-   if (dri->driver_name == NULL)
-      return -1;
-
-   ret = dri_load_driver_swrast(dri);
-   if (ret) {
-      fprintf(stderr, "failed to load swrast driver\n");
-      return ret;
-   }
-
-   dri->loader_extensions = gbm_dri_screen_extensions;
-
-   if (dri->swrast == NULL)
-      return -1;
-
-   if (dri->swrast->base.version >= 4) {
-      dri->screen = dri->swrast->createNewScreen2(0, dri->loader_extensions,
-                                                  dri->driver_extensions,
-                                                  &dri->driver_configs, dri);
-   } else {
-      dri->screen = dri->swrast->createNewScreen(0, dri->loader_extensions,
-                                                 &dri->driver_configs, dri);
-   }
-   if (dri->screen == NULL)
-      return -1;
-
-   dri->lookup_image = NULL;
-   dri->lookup_user_data = NULL;
-
-   return 0;
+fail:
+   free(dri->driver_name);
+   return -1;
 }
 
 static int
 dri_screen_create(struct gbm_dri_device *dri)
 {
    char *driver_name;
-   int dup_fd, new_fd;
-   bool is_different_gpu;
 
-   dup_fd = os_dupfd_cloexec(dri->fd);
-   if (dup_fd < 0)
-      return -1;
-
-   new_fd = loader_get_user_preferred_fd(dup_fd, &is_different_gpu);
-   if (new_fd == dup_fd)
-      close(new_fd);
-   else
-      dri->fd = new_fd;
-
-   driver_name = loader_get_driver_for_fd(dri->fd);
+   driver_name = loader_get_driver_for_fd(dri->fd_render_gpu);
    if (!driver_name)
       return -1;
 
-   return dri_screen_create_dri2(dri, driver_name);
+   return dri_screen_create_for_driver(dri, driver_name);
 }
 
 static int
@@ -540,22 +378,15 @@ dri_screen_create_sw(struct gbm_dri_device *dri)
    char *driver_name;
    int ret;
 
-   driver_name = strdup("zink");
+   driver_name = strdup("kms_swrast");
    if (!driver_name)
       return -errno;
 
-   ret = dri_screen_create_dri2(dri, driver_name);
-   if (ret != 0) {
-      driver_name = strdup("kms_swrast");
-      if (!driver_name)
-         return -errno;
-
-      ret = dri_screen_create_dri2(dri, driver_name);
-      if (ret != 0)
-         ret = dri_screen_create_swrast(dri);
-      if (ret != 0)
-         return ret;
-   }
+   ret = dri_screen_create_for_driver(dri, driver_name);
+   if (ret != 0)
+      ret = dri_screen_create_for_driver(dri, NULL);
+   if (ret != 0)
+      return ret;
 
    dri->software = true;
    return 0;
@@ -598,11 +429,6 @@ static const struct gbm_dri_visual gbm_dri_visuals_table[] = {
      { 5, 6, 5, 0 },
    },
    {
-     GBM_FORMAT_BGR888, __DRI_IMAGE_FORMAT_BGR888,
-     { 0, 8, 16, -1 },
-     { 8, 8, 8, 0 },
-   },
-   {
      GBM_FORMAT_XRGB8888, __DRI_IMAGE_FORMAT_XRGB8888,
      { 16, 8, 0, -1 },
      { 8, 8, 8, 0 },
@@ -621,6 +447,16 @@ static const struct gbm_dri_visual gbm_dri_visuals_table[] = {
      GBM_FORMAT_ABGR8888, __DRI_IMAGE_FORMAT_ABGR8888,
      { 0, 8, 16, 24 },
      { 8, 8, 8, 8 },
+   },
+   {
+     GBM_FORMAT_BGR888, __DRI_IMAGE_FORMAT_BGR888,
+     { 0, 8, 16, -1 },
+     { 8, 8, 8, 0 },
+   },
+   {
+     GBM_FORMAT_RGB888, __DRI_IMAGE_FORMAT_RGB888,
+     { 16, 8, 0, -1 },
+     { 8, 8, 8, 0 },
    },
    {
      GBM_FORMAT_XRGB2101010, __DRI_IMAGE_FORMAT_XRGB2101010,
@@ -717,7 +553,7 @@ gbm_dri_is_format_supported(struct gbm_device *gbm,
 
    /* If there is no query, fall back to the small table which was originally
     * here. */
-   if (dri->image->base.version <= 15 || !dri->image->queryDmaBufModifiers) {
+   if (!dri->image->queryDmaBufModifiers) {
       switch (format) {
       case GBM_FORMAT_XRGB8888:
       case GBM_FORMAT_ARGB8888:
@@ -744,8 +580,7 @@ gbm_dri_get_format_modifier_plane_count(struct gbm_device *gbm,
    struct gbm_dri_device *dri = gbm_dri_device(gbm);
    uint64_t plane_count;
 
-   if (dri->image->base.version < 16 ||
-       !dri->image->queryDmaBufFormatModifierAttribs)
+   if (!dri->image->queryDmaBufFormatModifierAttribs)
       return -1;
 
    format = gbm_core.v0.format_canonicalize(format);
@@ -825,17 +660,6 @@ gbm_dri_bo_get_handle_for_plane(struct gbm_bo *_bo, int plane)
    union gbm_bo_handle ret;
    ret.s32 = -1;
 
-   if (!dri->image || dri->image->base.version < 13 || !dri->image->fromPlanar) {
-      /* Preserve legacy behavior if plane is 0 */
-      if (plane == 0) {
-         /* NOTE: return _bo->handle, *NOT* bo->handle which is invalid at this point */
-         return _bo->v0.handle;
-      }
-
-      errno = ENOSYS;
-      return ret;
-   }
-
    if (plane >= get_number_planes(dri, bo->image)) {
       errno = EINVAL;
       return ret;
@@ -867,7 +691,7 @@ gbm_dri_bo_get_plane_fd(struct gbm_bo *_bo, int plane)
    struct gbm_dri_bo *bo = gbm_dri_bo(_bo);
    int fd = -1;
 
-   if (!dri->image || dri->image->base.version < 13 || !dri->image->fromPlanar) {
+   if (!dri->image || !dri->image->fromPlanar) {
       /* Preserve legacy behavior if plane is 0 */
       if (plane == 0)
          return gbm_dri_bo_get_fd(_bo);
@@ -907,7 +731,7 @@ gbm_dri_bo_get_stride(struct gbm_bo *_bo, int plane)
    __DRIimage *image;
    int stride = 0;
 
-   if (!dri->image || dri->image->base.version < 11 || !dri->image->fromPlanar) {
+   if (!dri->image || !dri->image->fromPlanar) {
       /* Preserve legacy behavior if plane is 0 */
       if (plane == 0)
          return _bo->v0.stride;
@@ -945,14 +769,6 @@ gbm_dri_bo_get_offset(struct gbm_bo *_bo, int plane)
    struct gbm_dri_bo *bo = gbm_dri_bo(_bo);
    int offset = 0;
 
-   /* These error cases do not actually return an error code, as the user
-    * will also fail to obtain the handle/FD from the BO. In that case, the
-    * offset is irrelevant, as they have no buffer to offset into, so
-    * returning 0 is harmless.
-    */
-   if (!dri->image || dri->image->base.version < 13 || !dri->image->fromPlanar)
-      return 0;
-
    if (plane >= get_number_planes(dri, bo->image))
       return 0;
 
@@ -979,11 +795,6 @@ gbm_dri_bo_get_modifier(struct gbm_bo *_bo)
 {
    struct gbm_dri_device *dri = gbm_dri_device(_bo->gbm);
    struct gbm_dri_bo *bo = gbm_dri_bo(_bo);
-
-   if (!dri->image || dri->image->base.version < 14) {
-      errno = ENOSYS;
-      return DRM_FORMAT_MOD_INVALID;
-   }
 
    /* Dumb buffers have no modifiers */
    if (!bo->image)
@@ -1035,8 +846,7 @@ gbm_dri_bo_import(struct gbm_device *gbm,
    unsigned dri_use = 0;
    int gbm_format;
 
-   /* Required for query image WIDTH & HEIGHT */
-   if (dri->image == NULL || dri->image->base.version < 4) {
+   if (dri->image == NULL) {
       errno = ENOSYS;
       return NULL;
    }
@@ -1120,8 +930,7 @@ gbm_dri_bo_import(struct gbm_device *gbm,
       int fourcc;
 
       /* Import with modifier requires createImageFromDmaBufs2 */
-      if (dri->image == NULL || dri->image->base.version < 15 ||
-          dri->image->createImageFromDmaBufs2 == NULL) {
+      if (dri->image->createImageFromDmaBufs2 == NULL) {
          errno = ENOSYS;
          return NULL;
       }
@@ -1167,8 +976,7 @@ gbm_dri_bo_import(struct gbm_device *gbm,
       dri_use |= __DRI_IMAGE_USE_SCANOUT;
    if (usage & GBM_BO_USE_CURSOR)
       dri_use |= __DRI_IMAGE_USE_CURSOR;
-   if (dri->image->base.version >= 2 &&
-       !dri->image->validateUsage(bo->image, dri_use)) {
+   if (!dri->image->validateUsage(bo->image, dri_use)) {
       errno = EINVAL;
       dri->image->destroyImage(bo->image);
       free(bo);
@@ -1294,8 +1102,7 @@ gbm_dri_bo_create(struct gbm_device *gbm,
    /* Gallium drivers requires shared in order to get the handle/stride */
    dri_use |= __DRI_IMAGE_USE_SHARE;
 
-   if (modifiers && (dri->image->base.version < 14 ||
-       !dri->image->createImageWithModifiers)) {
+   if (modifiers && !dri->image->createImageWithModifiers) {
       errno = ENOSYS;
       goto failed;
    }
@@ -1337,15 +1144,20 @@ gbm_dri_bo_map(struct gbm_bo *_bo,
       return *map_data;
    }
 
-   if (!dri->image || dri->image->base.version < 12 || !dri->image->mapImage) {
-      errno = ENOSYS;
-      return NULL;
-   }
-
    mtx_lock(&dri->mutex);
-   if (!dri->context)
-      dri->context = dri->dri2->createNewContext(dri->screen, NULL,
-                                                 NULL, NULL);
+   if (!dri->context) {
+      int apifs = ffs(dri_screen(dri->screen)->api_mask);
+
+      if (apifs) {
+         unsigned error;
+
+         dri->context =
+            dri->image_driver->createContextAttribs(dri->screen,
+                                                    apifs - 1,
+                                                    NULL, NULL, 0, NULL,
+                                                    &error, NULL);
+      }
+   }
    mtx_unlock(&dri->mutex);
    if (!dri->context) {
       errno = ENOSYS;
@@ -1371,8 +1183,7 @@ gbm_dri_bo_unmap(struct gbm_bo *_bo, void *map_data)
       return;
    }
 
-   if (!dri->context || !dri->image ||
-       dri->image->base.version < 12 || !dri->image->unmapImage)
+   if (!dri->context || !dri->image->unmapImage)
       return;
 
    dri->image->unmapImage(dri->context, bo->image, map_data);
@@ -1382,8 +1193,7 @@ gbm_dri_bo_unmap(struct gbm_bo *_bo, void *map_data)
     * on the mapping context. Since there is no explicit gbm flush
     * mechanism, we need to flush here.
     */
-   if (dri->flush->base.version >= 4)
-      dri->flush->flush_with_flags(dri->context, NULL, __DRI2_FLUSH_CONTEXT, 0);
+   dri->flush->flush_with_flags(dri->context, NULL, __DRI2_FLUSH_CONTEXT, 0);
 }
 
 
@@ -1396,9 +1206,7 @@ gbm_dri_surface_create(struct gbm_device *gbm,
    struct gbm_dri_device *dri = gbm_dri_device(gbm);
    struct gbm_dri_surface *surf;
 
-   if (modifiers &&
-       (!dri->image || dri->image->base.version < 14 ||
-        !dri->image->createImageWithModifiers)) {
+   if (modifiers && !dri->image->createImageWithModifiers) {
       errno = ENOSYS;
       return NULL;
    }
@@ -1469,15 +1277,25 @@ gbm_dri_bo_blit(struct gbm_bo *_dst_bo, struct gbm_bo *_src_bo,
    struct gbm_dri_bo *dst_bo = gbm_dri_bo(_dst_bo);
    struct gbm_dri_bo *src_bo = gbm_dri_bo(_src_bo);
 
-   if (!dri->image || dri->image->base.version < 9 || !dri->image->blitImage) {
+   if (!dri->image->blitImage) {
       errno = ENOSYS;
       return 0;
    }
 
    mtx_lock(&dri->mutex);
-   if (!dri->context)
-      dri->context = dri->dri2->createNewContext(dri->screen, NULL,
-                                                 NULL, NULL);
+   if (!dri->context) {
+      int apifs = ffs(dri_screen(dri->screen)->api_mask);
+
+      if (apifs) {
+         unsigned error;
+
+         dri->context =
+            dri->image_driver->createContextAttribs(dri->screen,
+                                                    apifs - 1,
+                                                    NULL, NULL, 0, NULL,
+                                                    &error, NULL);
+      }
+   }
    mtx_unlock(&dri->mutex);
    if (!dri->context) {
       errno = ENOSYS;
@@ -1509,8 +1327,8 @@ dri_destroy(struct gbm_device *gbm)
    dlclose(dri->driver);
    free(dri->driver_name);
 
-   if (dri->fd >= 0 && dri->fd != dri->base.v0.fd)
-      close (dri->fd);
+   if (dri->fd_render_gpu >= 0 && dri->fd_render_gpu != dri->base.v0.fd)
+      close(dri->fd_render_gpu);
 
    free(dri);
 }
@@ -1533,9 +1351,9 @@ dri_device_create(int fd, uint32_t gbm_backend_version)
    if (!dri)
       return NULL;
 
-   dri->fd = fd;
+   dri->fd_render_gpu = fd;
+   loader_get_user_preferred_fd(&dri->fd_render_gpu, &dri->base.v0.fd);
 
-   dri->base.v0.fd = fd;
    dri->base.v0.backend_version = gbm_backend_version;
    dri->base.v0.bo_create = gbm_dri_bo_create;
    dri->base.v0.bo_import = gbm_dri_bo_import;
@@ -1581,6 +1399,9 @@ dri_device_create(int fd, uint32_t gbm_backend_version)
    return &dri->base;
 
 err_dri:
+   if (dri->fd_render_gpu >= 0 && dri->fd_render_gpu != dri->base.v0.fd)
+      close(dri->fd_render_gpu);
+
    free(dri);
 
    return NULL;

@@ -23,9 +23,14 @@
  */
 
 #include <string.h>
+#include <xf86drm.h>
 
 #include "pvr_wsi.h"
 #include "pvr_mesa_wsi_interface.h"
+
+#if defined(PVR_DISPLAY_DRIVER)
+#define PVR_DISPLAY_DRIVER_STRING MAKE_STRING(PVR_DISPLAY_DRIVER)
+#endif
 
 static inline uint32_t
 pvr_vk_wsi_get_version(struct pvr_mesa_wsi *mwsi)
@@ -36,6 +41,28 @@ pvr_vk_wsi_get_version(struct pvr_mesa_wsi *mwsi)
    return 0;
 }
 
+
+static bool
+pvr_mesa_wsi_can_present_on_device(VkPhysicalDevice pdevice, int fd)
+{
+   drmVersionPtr version = drmGetVersion(fd);
+   bool ret = false;
+
+   if (!version)
+      return ret;
+
+   if (version->name_len) {
+#if defined(PVR_DISPLAY_DRIVER_STRING)
+      ret = !strcmp(version->name, PVR_DISPLAY_DRIVER_STRING);
+#endif
+      if (!ret)
+         ret = !strcmp(version->name, "pvr");
+   }
+
+   drmFreeVersion(version);
+
+   return ret;
+}
 
 VkResult
 pvr_mesa_wsi_init(struct pvr_mesa_wsi **pmwsi,
@@ -48,6 +75,8 @@ pvr_mesa_wsi_init(struct pvr_mesa_wsi **pmwsi,
 {
    struct pvr_mesa_wsi *mwsi;
    VkResult result;
+   struct vk_device_extension_table extensions;
+   const struct wsi_device_options options = { .sw_device = sw };
 
    mwsi = vk_zalloc(alloc, sizeof(*mwsi), 8,
                     VK_SYSTEM_ALLOCATION_SCOPE_INSTANCE);
@@ -63,12 +92,14 @@ pvr_mesa_wsi_init(struct pvr_mesa_wsi **pmwsi,
       return VK_ERROR_FEATURE_NOT_PRESENT;
    }
 
+   pvr_mesa_wsi_device_extensions(mwsi, &extensions);
+
    result = wsi_device_init2(&mwsi->wsi,
                              physicalDevice,
                              pvr_vk_mesa_wsi_sym_addr,
                              alloc,
-                             fd, NULL, sw,
-                             true, NULL);
+                             fd, NULL, &options,
+                             true, &extensions);
    if (result != VK_SUCCESS) {
       vk_free(alloc, mwsi);
       return result;
@@ -76,6 +107,8 @@ pvr_mesa_wsi_init(struct pvr_mesa_wsi **pmwsi,
 
    if (!sw)
       mwsi->wsi.supports_modifiers = true;
+
+   mwsi->wsi.can_present_on_device = &pvr_mesa_wsi_can_present_on_device;
 
    *pmwsi = mwsi;
 
@@ -246,7 +279,7 @@ pvr_mesa_wsi_common_get_present_rectangles(struct pvr_mesa_wsi *mwsi,
 uint32_t
 pvr_mesa_wsi_get_version(UNUSED struct pvr_mesa_wsi *mwsi)
 {
-   return 1;
+   return 4;
 }
 
 void
@@ -255,6 +288,17 @@ pvr_mesa_wsi_surface_destroy(UNUSED struct pvr_mesa_wsi *mwsi,
 			     const VkAllocationCallbacks *pAllocator)
 {
    wsi_surface_destroy(surface, pAllocator);
+}
+
+VkResult
+pvr_mesa_wsi_common_wait_for_present(struct pvr_mesa_wsi *mwsi,
+                                     VkSwapchainKHR swapchain,
+                                     uint64_t presentId,
+                                     uint64_t timeout)
+{
+   return wsi_common_wait_for_present(swapchain,
+                                      presentId,
+                                      timeout);
 }
 
 /*
@@ -356,6 +400,10 @@ pvr_mesa_wsi_sym_addr(UNUSED struct pvr_mesa_wsi *mwsi, const char *name)
             pvr_mesa_wsi_get_version },
       { "pvr_mesa_wsi_surface_destroy",
             pvr_mesa_wsi_surface_destroy },
+      { "pvr_mesa_wsi_create_headless_surface",
+            pvr_mesa_wsi_create_headless_surface },
+      { "pvr_mesa_wsi_common_wait_for_present",
+            pvr_mesa_wsi_common_wait_for_present },
    };
    unsigned i;
 

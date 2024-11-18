@@ -31,8 +31,6 @@
 
 #include "wsi_common.h"
 
-#define  Container(p, s, m) ((s *) ((uintptr_t)(p) - Offset(s, m)))
-
 #define _MAKE_STRING(x) # x
 #define MAKE_STRING(x) _MAKE_STRING(x)
 
@@ -63,6 +61,8 @@ struct pvr_vk_mesa_wsi_sym_tab
       (VkPhysicalDevice physicalDevice, const char *);
 
    uint32_t (*pvr_vk_mesa_wsi_get_version)(VkPhysicalDevice physicalDevice);
+   bool (*pvr_vk_mesa_wsi_device_extension_supported)(VkPhysicalDevice physicalDevice,
+                                                      const char *name);
 };
 
 struct pvr_mesa_wsi
@@ -75,7 +75,10 @@ struct pvr_mesa_wsi
 
 static inline struct pvr_mesa_wsi *pvr_mesa_wsi(struct wsi_device *wsi_ptr)
 {
-   return Container(wsi_ptr, struct pvr_mesa_wsi, wsi);
+   return container_of(wsi_ptr, struct pvr_mesa_wsi, wsi);
 }
 
+void
+pvr_mesa_wsi_device_extensions(struct pvr_mesa_wsi *mwsi,
+                               struct vk_device_extension_table *extensions);
 #endif

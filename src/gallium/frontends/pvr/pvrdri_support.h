@@ -51,6 +51,11 @@ struct DRISUPDrawable *DRISUPCreateDrawable(struct __DRIdrawableRec *psDRIDrawab
                                             struct DRISUPScreen *psDRISUPScreen,
                                             void *pvLoaderPrivate,
                                             PVRDRIConfig *psPVRDRIConfig);
+struct DRISUPDrawable *DRISUPCreateDrawableType(struct __DRIdrawableRec *psDRIDrawable,
+                                                struct DRISUPScreen *psDRISUPScreen,
+                                                void *pvLoaderPrivate,
+                                                PVRDRIConfig *psPVRDRIConfig,
+                                                bool bIsPixmap);
 void DRISUPDestroyDrawable(struct DRISUPDrawable *psDRISUPDrawable);
 
 bool DRISUPMakeCurrent(struct DRISUPContext *psDRISUPContext,
@@ -230,4 +235,5 @@ __DRIimage *DRISUPCreateImageFromFDs2(struct DRISUPScreen *psDRISUPcreen,
 
 bool DRISUPHaveSetInFenceFd(void);
 void DRISUPSetInFenceFd(__DRIimage *psImage, int iFd);
+int DRISUPQueryCompatibleRenderOnlyDeviceFd(int iKmsOnlyFd);
 #endif /* defined(__PVRDRI_SUPPORT_H__) */

@@ -20,14 +20,18 @@
 
 pvr_wsi_args = []
 
+if with_pvr_vulkan_display
+  pvr_wsi_args += '-DPVR_DISPLAY_DRIVER=@0@'.format(pvr_vulkan_display)
+endif
+
 pvr_wsi_depends = [
-  dep_libdrm,
   idep_vulkan_util,
   idep_xmlconfig,
   idep_vulkan_wsi,
   idep_vulkan_runtime_headers,
   idep_vulkan_runtime,
-  idep_nir
+  idep_nir,
+  idep_vtn
 ]
 
 pvr_wsi_includes = [
@@ -36,7 +40,11 @@ pvr_wsi_includes = [
   inc_vulkan_util
 ]
 
-pvr_wsi_src = [ 'pvr_wsi.c' ]
+pvr_wsi_src = [
+  'pvr_wsi.c',
+  'pvr_wsi_headless.c',
+  'pvr_wsi_extensions.c'
+]
 
 if with_platform_wayland
   pvr_wsi_args += '-DVK_USE_PLATFORM_WAYLAND_KHR'
@@ -52,13 +60,29 @@ if with_platform_x11
     '-DVK_USE_PLATFORM_XLIB_KHR',
   ]
 
-  pvr_wsi_depends += dep_xcb_dri2
+  pvr_wsi_depends += [
+    dep_xcb,
+    dep_x11_xcb,
+    dep_xcb_dri3,
+    dep_xcb_present,
+    dep_xcb_xfixes,
+    dep_xcb_sync,
+    dep_xcb_xrandr,
+    dep_xcb_shm,
+    dep_xshmfence,
+  ]
+
+  if with_xcb_keysyms
+    pvr_wsi_depends += dep_xcb_keysyms
+  endif
 
   pvr_wsi_src += 'pvr_wsi_x11.c'
 endif
 
 if system_has_kms_drm and not with_platform_android
   pvr_wsi_args += '-DVK_USE_PLATFORM_DISPLAY_KHR'
+
+  pvr_wsi_depends += dep_libdrm
 
   pvr_wsi_src += 'pvr_wsi_display.c'
 endif

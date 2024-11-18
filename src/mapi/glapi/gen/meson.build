@@ -22,7 +22,6 @@ glapi_gen_gl_xml = files('../registry/gl.xml')
 glapi_gen_mapi_deps = [
   glapi_gen_gl_xml,
   genCommon_py,
-  glapi_gen_gl_xml,
 ]
 
 gl_and_es_api_files = files('gl_and_es_API.xml')
@@ -125,6 +124,7 @@ api_xml_files = files(
   'EXT_shader_image_load_store.xml',
   'EXT_texture_array.xml',
   'EXT_texture_integer.xml',
+  'EXT_texture_storage_compression.xml',
   'EXT_transform_feedback.xml',
   'EXT_vertex_attrib_64bit.xml',
   'EXT_window_rectangles.xml',
