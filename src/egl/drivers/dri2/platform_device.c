@@ -272,7 +272,7 @@ device_probe_device(_EGLDisplay *disp)
 {
    struct dri2_egl_display *dri2_dpy = dri2_egl_display(disp);
    bool request_software =
-      debug_get_bool_option("LIBGL_ALWAYS_SOFTWARE", false);
+      debug_get_bool_option("PVRGL_ALWAYS_SOFTWARE", false);
 
    if (request_software)
       _eglLog(_EGL_WARNING, "Not allowed to force software rendering when "

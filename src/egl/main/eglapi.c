@@ -679,10 +679,10 @@ eglInitialize(EGLDisplay dpy, EGLint *major, EGLint *minor)
    if (!disp->Initialized) {
       /* set options */
       disp->Options.ForceSoftware =
-         debug_get_bool_option("LIBGL_ALWAYS_SOFTWARE", false);
+         debug_get_bool_option("PVRGL_ALWAYS_SOFTWARE", false);
       if (disp->Options.ForceSoftware)
          _eglLog(_EGL_DEBUG,
-                 "Found 'LIBGL_ALWAYS_SOFTWARE' set, will use a CPU renderer");
+                 "Found 'PVRGL_ALWAYS_SOFTWARE' set, will use a CPU renderer");
 
       const char *env = getenv("MESA_LOADER_DRIVER_OVERRIDE");
       disp->Options.Zink = env && !strcmp(env, "zink");
