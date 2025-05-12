@@ -40,7 +40,7 @@ endif
 
 EGL_PLATFORMS = x11
 GALLIUM_DRIVERS = swrast pvr r600
-VULKAN_DRIVERS =
+VULKAN_DRIVERS = pvr
 VULKAN_LAYERS =
 
 confflags_DRI3 = -Ddri3=disabled
@@ -123,11 +123,11 @@ else
 	confflags_GALLIUM += -Dllvm=disabled
 	confflags_GALLIUM += -Dgallium-opencl=disabled
 
-# 	#build vulkan layers where Vulkan loader is available
-#   ifneq (,$(filter $(DEB_HOST_ARCH), amd64 arm64 armel armhf i386 mips64el mipsel powerpc ppc64 ppc64el riscv64 s390x sparc64 x32))
-# 	GALLIUM_DRIVERS += zink
-# 	VULKAN_LAYERS += device-select intel-nullhw overlay
-#   endif
+ 	#build vulkan layers where Vulkan loader is available
+   ifneq (,$(filter $(DEB_HOST_ARCH), amd64 arm64 armel armhf i386 mips64el mipsel powerpc ppc64 ppc64el riscv64 s390x sparc64 x32))
+	GALLIUM_DRIVERS += zink
+ 	VULKAN_LAYERS += device-select intel-nullhw overlay
+   endif
 
 #   ifeq (,$(filter pkg.mesa.nolibva,$(DEB_BUILD_PROFILES)))
 # 	confflags_GALLIUM += -Dgallium-va=enabled

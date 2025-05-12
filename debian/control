@@ -20,7 +20,7 @@ Build-Depends:
  libxext-dev,
 #  libva-dev (>= 1.6.0) [linux-any kfreebsd-any] <!pkg.mesa.nolibva>,
 #  libvdpau-dev (>= 1.1.1) [linux-any kfreebsd-any],
-#  libvulkan-dev [amd64 arm64 armel armhf i386 mips64el mipsel powerpc ppc64 ppc64el riscv64 s390x sparc64 x32],
+ libvulkan-dev [amd64 arm64 armel armhf i386 mips64el mipsel powerpc ppc64 ppc64el riscv64 s390x sparc64 x32],
  x11proto-dev,
  linux-libc-dev (>= 2.6.31) [linux-any],
  libx11-xcb-dev,
@@ -398,20 +398,20 @@ Description: Mesa Off-screen rendering extension -- development files
 #  .
 #  This package enables support for VDPAU for some gallium drivers.
 
-# Package: mesa-vulkan-drivers
-# Section: libs
-# Architecture: amd64 arm64 armel armhf i386 mips64el mipsel powerpc ppc64 ppc64el riscv64 s390x sparc64
-# Pre-Depends: ${misc:Pre-Depends}
-# Depends:
-#  libvulkan1,
-#  python3:any | python3-minimal:any,
-#  ${shlibs:Depends},
-#  ${misc:Depends}
-# Provides: vulkan-icd
-# Multi-Arch: same
-# Description: Mesa Vulkan graphics drivers
-#  Vulkan is a low-overhead 3D graphics and compute API. This package
-#  includes Vulkan drivers provided by the Mesa project.
+Package: mesa-vulkan-drivers
+Section: libs
+Architecture: amd64 arm64 armel armhf i386 mips64el mipsel powerpc ppc64 ppc64el riscv64 s390x sparc64
+Pre-Depends: ${misc:Pre-Depends}
+Depends:
+ libvulkan1,
+ python3:any | python3-minimal:any,
+ ${shlibs:Depends},
+ ${misc:Depends}
+Provides: vulkan-icd
+Multi-Arch: same
+Description: Mesa Vulkan graphics drivers
+ Vulkan is a low-overhead 3D graphics and compute API. This package
+ includes Vulkan drivers provided by the Mesa project.
 
 # Package: mesa-opencl-icd
 # Section: libs
