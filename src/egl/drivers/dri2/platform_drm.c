@@ -732,7 +732,7 @@ dri2_initialize_drm(_EGLDisplay *disp)
       dri2_dpy->fd_render_gpu = dri2_dpy->fd_display_gpu;
    }
 
-   if (strcmp(gbm_device_get_backend_name(gbm), "drm") != 0) {
+   if (strcmp(gbm_device_get_backend_name(gbm), "pvr") != 0) {
       err = "DRI2: gbm device using incorrect/incompatible backend";
       goto cleanup;
    }

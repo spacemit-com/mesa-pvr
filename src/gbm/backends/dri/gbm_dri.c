@@ -1326,7 +1326,7 @@ dri_device_create(int fd, uint32_t gbm_backend_version)
    dri->base.v0.surface_create = gbm_dri_surface_create;
    dri->base.v0.surface_destroy = gbm_dri_surface_destroy;
 
-   dri->base.v0.name = "drm";
+   dri->base.v0.name = "pvr";
 
    dri->visual_table = gbm_dri_visuals_table;
    dri->num_visuals = ARRAY_SIZE(gbm_dri_visuals_table);
@@ -1358,7 +1358,7 @@ err_dri:
 
 struct gbm_backend gbm_dri_backend = {
    .v0.backend_version = GBM_BACKEND_ABI_VERSION,
-   .v0.backend_name = "dri",
+   .v0.backend_name = "pvr",
    .v0.create_device = dri_device_create,
 };
 

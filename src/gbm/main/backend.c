@@ -54,7 +54,7 @@ struct gbm_backend_desc {
 
 static const struct gbm_backend_desc builtin_backends[] = {
 #if defined(HAVE_DRI) || defined(HAVE_DRI2) || defined(HAVE_DRI3)
-   { "dri", &gbm_dri_backend },
+   { "pvr", &gbm_dri_backend },
 #endif
 };
 
