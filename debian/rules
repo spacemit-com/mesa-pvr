@@ -58,6 +58,7 @@ else
 	confflags_GBM = -Dgbm=enabled
 	confflags_GALLIUM += -Dgallium-extra-hud=false
 	confflags_GALLIUM += -Dgallium-vdpau=disabled
+	confflags_GALLIUM += -Dgallium-pvr-alias=spacemit
 	confflags_GALLIUM += -Dlmsensors=enabled
 
 	# radv/lavapipe needs LLVM and the Vulkan loader, so only build on the subset of
