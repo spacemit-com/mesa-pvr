@@ -34,6 +34,14 @@
 #include "egldispatchstubs.h"
 #include "eglglobals.h"
 
+#ifdef HAVE_DRM_PLATFORM
+#include <gbm.h>
+#include "loader/loader.h"
+
+/* Declared in egl_dri2.h / egl_dri2.c */
+extern bool dri2_pvr_is_supported_driver(const char *driver_name);
+#endif
+
 static const __EGLapiExports *__eglGLVNDApiExports = NULL;
 
 static const char *EGLAPIENTRY
@@ -61,6 +69,26 @@ static EGLDisplay
 __eglGLVNDGetPlatformDisplay(EGLenum platform, void *native_display,
                              const EGLAttrib *attrib_list)
 {
+#ifdef HAVE_DRM_PLATFORM
+   /* PVR vendor early rejection: if the GBM device is backed by a DRM driver
+    * we don't support, return EGL_NO_DISPLAY so GLVND can try the next vendor.
+    * Without this, we'd claim the display here and then fail later in
+    * eglInitialize, at which point GLVND won't fallback to another vendor. */
+   if (platform == EGL_PLATFORM_GBM_MESA && native_display != NULL) {
+      struct gbm_device *gbm = (struct gbm_device *)native_display;
+      int fd = gbm_device_get_fd(gbm);
+      if (fd >= 0) {
+         char *driver = loader_get_driver_for_fd(fd);
+         if (driver) {
+            bool supported = dri2_pvr_is_supported_driver(driver);
+            free(driver);
+            if (!supported)
+               return EGL_NO_DISPLAY;
+         }
+      }
+   }
+#endif
+
    if (platform == EGL_NONE) {
       assert(native_display == (void *)EGL_DEFAULT_DISPLAY);
       assert(attrib_list == NULL);

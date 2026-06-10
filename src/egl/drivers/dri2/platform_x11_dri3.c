@@ -651,6 +651,13 @@ dri3_x11_connect(struct dri2_egl_display *dri2_dpy)
       return EGL_FALSE;
    }
 
+   /* PVR vendor filter: only claim devices we support */
+   if (!dri2_pvr_is_supported_driver(dri2_dpy->driver_name)) {
+      _eglLog(_EGL_DEBUG, "PVR vendor: skipping unsupported driver '%s'",
+              dri2_dpy->driver_name);
+      return EGL_FALSE;
+   }
+
 #ifdef HAVE_WAYLAND_PLATFORM
    /* Only try to get a render device name since dri3 doesn't provide a
     * mechanism for authenticating client opened device node fds. If this

@@ -710,6 +710,13 @@ dri2_initialize_android(_EGLDisplay *disp)
 EGLBoolean
 dri2_initialize_surfaceless(_EGLDisplay *disp);
 
+/**
+ * PVR vendor driver name filter for GLVND multi-vendor coexistence.
+ * Returns true if the driver_name is claimed by this PVR vendor library.
+ */
+bool
+dri2_pvr_is_supported_driver(const char *driver_name);
+
 #ifdef HAVE_NULL_PLATFORM
 EGLBoolean
 dri2_initialize_null(_EGLDisplay *disp);

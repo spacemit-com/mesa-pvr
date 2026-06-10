@@ -287,6 +287,12 @@ device_probe_device(_EGLDisplay *disp)
    if (!dri2_dpy->driver_name)
       goto err_name;
 
+   if (!dri2_pvr_is_supported_driver(dri2_dpy->driver_name)) {
+      _eglLog(_EGL_DEBUG, "PVR EGL: skipping unsupported device (driver: %s)",
+              dri2_dpy->driver_name);
+      goto err_load;
+   }
+
    /* When doing software rendering, some times user still want to explicitly
     * choose the render node device since cross node import doesn't work between
     * vgem/virtio_gpu yet. It would be nice to have a new EXTENSION for this.

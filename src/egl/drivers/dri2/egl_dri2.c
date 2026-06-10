@@ -1317,6 +1317,32 @@ dri2_setup_device(_EGLDisplay *disp, EGLBoolean software)
  * This must be guaranteed to be called exactly once, even if eglInitialize is
  * called many times (without a eglTerminate in between).
  */
+/**
+ * PVR vendor driver name filter for GLVND multi-vendor coexistence.
+ * Only claim devices whose DRM driver matches the PVR/Imagination GPU.
+ * If this vendor library does not support the device, return false so
+ * the GLVND loader can fall back to the next vendor (e.g. system mesa).
+ */
+bool
+dri2_pvr_is_supported_driver(const char *driver_name)
+{
+   static const char *pvr_drivers[] = {
+      "pvr",
+      "powervr",
+      "spacemit",   /* gallium-pvr-alias */
+   };
+
+   if (!driver_name)
+      return false;
+
+   for (unsigned i = 0; i < ARRAY_SIZE(pvr_drivers); i++) {
+      if (strcmp(driver_name, pvr_drivers[i]) == 0)
+         return true;
+   }
+   _eglLog(_EGL_DEBUG, "dri2_pvr_is_supported_driver: failed with driver name '%s'", driver_name);
+   return false;
+}
+
 static EGLBoolean
 dri2_initialize(_EGLDisplay *disp)
 {

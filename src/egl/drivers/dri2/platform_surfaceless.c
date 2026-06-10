@@ -259,6 +259,15 @@ surfaceless_probe_device(_EGLDisplay *disp, bool swrast, bool zink)
             dri2_dpy->driver_name = strdup("kms_swrast");
          free(driver_name);
       } else {
+         /* PVR vendor filter: only claim devices we support */
+         if (!dri2_pvr_is_supported_driver(driver_name)) {
+            _eglLog(_EGL_DEBUG, "PVR vendor: skipping unsupported driver '%s'",
+                    driver_name ? driver_name : "(null)");
+            free(driver_name);
+            close(dri2_dpy->fd_render_gpu);
+            dri2_dpy->fd_render_gpu = -1;
+            goto next;
+         }
          /* Use the given hardware driver */
          dri2_dpy->driver_name = driver_name;
       }

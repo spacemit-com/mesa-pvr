@@ -27,6 +27,8 @@
 
 #ifdef HAVE_LIBDRM
 #include <xf86drm.h>
+#include <fcntl.h>
+#include <unistd.h>
 #endif
 #include "util/compiler.h"
 #include "util/macros.h"
@@ -36,6 +38,13 @@
 #include "eglglobals.h"
 #include "egllog.h"
 #include "egltypedefs.h"
+
+#ifdef HAVE_LIBDRM
+#include "loader/loader.h"
+
+/* Declared in drivers/dri2/egl_dri2.c */
+extern bool dri2_pvr_is_supported_driver(const char *driver_name);
+#endif
 
 struct _egl_device {
    _EGLDevice *Next;
@@ -320,6 +329,23 @@ _eglDeviceRefreshList(void)
       if (!(devices[i]->available_nodes & (1 << DRM_NODE_RENDER))) {
          drmFreeDevice(&devices[i]);
          continue;
+      }
+
+      /* PVR vendor filter: only enumerate devices we can actually drive.
+       * This prevents GLVND from binding unsupported devices to our vendor. */
+      const char *render_node = devices[i]->nodes[DRM_NODE_RENDER];
+      int fd = open(render_node, O_RDWR | O_CLOEXEC);
+      if (fd >= 0) {
+         char *driver = loader_get_driver_for_fd(fd);
+         close(fd);
+         if (driver) {
+            bool supported = dri2_pvr_is_supported_driver(driver);
+            free(driver);
+            if (!supported) {
+               drmFreeDevice(&devices[i]);
+               continue;
+            }
+         }
       }
 
       ret = _eglAddDRMDevice(devices[i]);

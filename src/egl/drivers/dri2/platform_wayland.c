@@ -2493,6 +2493,13 @@ dri2_initialize_wayland_drm(_EGLDisplay *disp)
       goto cleanup;
    }
 
+   /* PVR vendor filter: only claim devices we support */
+   if (!dri2_pvr_is_supported_driver(dri2_dpy->driver_name)) {
+      _eglLog(_EGL_DEBUG, "PVR vendor: skipping unsupported driver '%s'",
+              dri2_dpy->driver_name);
+      goto cleanup;
+   }
+
    dri2_dpy->loader_extensions = dri2_loader_extensions;
    if (!dri2_load_driver_dri3(disp)) {
       _eglError(EGL_BAD_ALLOC, "DRI2: failed to load driver");

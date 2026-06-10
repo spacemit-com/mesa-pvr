@@ -739,6 +739,14 @@ dri2_initialize_drm(_EGLDisplay *disp)
 
    dri2_dpy->driver_name = strdup(dri2_dpy->gbm_dri->driver_name);
 
+   /* PVR vendor filter: only claim devices we support */
+   if (!dri2_pvr_is_supported_driver(dri2_dpy->driver_name)) {
+      _eglLog(_EGL_DEBUG, "PVR vendor: skipping unsupported driver '%s'",
+              dri2_dpy->driver_name);
+      err = "PVR: unsupported DRM device";
+      goto cleanup;
+   }
+
    if (!dri2_load_driver_dri3(disp)) {
       err = "DRI3: failed to load driver";
       goto cleanup;
