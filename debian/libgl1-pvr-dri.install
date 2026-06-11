@@ -1,1 +1,3 @@
 usr/lib/*/pvr-dri/*
+usr/lib/*/libGLX_pvr.so*
+usr/share/mesa/*
